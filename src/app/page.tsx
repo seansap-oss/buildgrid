@@ -29,12 +29,19 @@ import {
   PROJECT_TEMPLATES,
   createProjectFromTemplate,
   deleteProject,
+  listCustomTemplates,
   listProjects,
+  type CustomTemplateItem,
   type ProjectSummary,
   type ProjectTemplateId,
 } from "@/lib/projectStore";
 
-const TEMPLATE_ICONS: Record<ProjectTemplateId, React.ElementType> = {
+const TEMPLATE_ICONS: Record<string, React.ElementType> = {
+  "av-basic": Cpu,
+  "av-level-1": Cpu,
+  "av-level-2": Cpu,
+  "av-level-3": Cpu,
+  "control-system": Layers,
   construction: Building2,
   "av-smart": Cpu,
   "project-mgmt": ClipboardList,
@@ -45,6 +52,7 @@ const TEMPLATE_ICONS: Record<ProjectTemplateId, React.ElementType> = {
 export default function HomePage() {
   const router = useRouter();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [customTemplates, setCustomTemplates] = useState<CustomTemplateItem[]>([]);
   const [showFilesPanel, setShowFilesPanel] = useState(true);
   const [showNewModal, setShowNewModal] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light" | "system">("dark");
@@ -52,11 +60,12 @@ export default function HomePage() {
   // New project form
   const [newName, setNewName] = useState("");
   const [newClient, setNewClient] = useState("");
-  const [newTemplate, setNewTemplate] = useState<ProjectTemplateId>("construction");
+  const [newTemplate, setNewTemplate] = useState<ProjectTemplateId>("av-basic");
   const [newOrientation, setNewOrientation] = useState<"landscape" | "portrait">("landscape");
 
   useEffect(() => {
     setProjects(listProjects());
+    setCustomTemplates(listCustomTemplates());
   }, []);
 
   function handleCreateProject(e: React.FormEvent) {
@@ -170,10 +179,12 @@ export default function HomePage() {
 
           {/* Quick-Start Template Cards */}
           <div className={`lg:col-span-5 rounded-2xl border p-4 space-y-2.5 ${cardBg}`}>
-            <div className="text-xs font-bold uppercase tracking-wider opacity-70">Start From Template</div>
-            <div className="space-y-2">
-              {PROJECT_TEMPLATES.map((t) => {
-                const Icon = TEMPLATE_ICONS[t.id];
+            <div className="text-xs font-bold uppercase tracking-wider opacity-70">
+              Start From Template ({PROJECT_TEMPLATES.length + customTemplates.length})
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {[...customTemplates, ...PROJECT_TEMPLATES].map((t) => {
+                const Icon = TEMPLATE_ICONS[t.id] || Sparkles;
                 return (
                   <button
                     key={t.id}

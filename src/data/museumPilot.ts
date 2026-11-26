@@ -97,9 +97,19 @@ export interface CanvasEdge {
   cableId?: string;
   signalType?: "video" | "audio" | "dante" | "network" | "control" | "power" | "speaker";
   resolution?: "480p" | "720p" | "1080p" | "4K";
+  wireStyle?: "orthogonal" | "straight" | "curve" | "arc" | "zigzag" | "coil";
   labelSide?: "left" | "right" | "top" | "bottom";
   labelOffsetX?: number;
   labelOffsetY?: number;
+}
+
+export interface PenPathItem {
+  id: string;
+  points: Array<{ x: number; y: number }>;
+  style: "curve" | "straight" | "arc" | "zigzag" | "coil";
+  color: string;
+  strokeWidth: number;
+  layerId: string;
 }
 
 export interface StickyNote {

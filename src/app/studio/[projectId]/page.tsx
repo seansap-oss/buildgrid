@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Layers,
@@ -45,6 +45,11 @@ import {
   Moon,
   Monitor,
   CopyPlus,
+  Undo2,
+  Redo2,
+  Stamp,
+  FolderOpen,
+  Save,
 } from "lucide-react";
 import {
   AUTHOR_COLOR_PRESETS,
@@ -58,12 +63,13 @@ import {
   type LayerItem,
   type MediaAttachment,
   type NodePort,
+  type PenPathItem,
   type SnippetTemplate,
   type StickyNote,
   type TeamUpdate,
   type TextAnnotation,
 } from "@/data/museumPilot";
-import { getDefaultWorkspace, loadWorkspace, saveWorkspace } from "@/lib/projectStore";
+import { getDefaultWorkspace, loadWorkspace, saveCustomTemplate, saveWorkspace } from "@/lib/projectStore";
 import { BuildGridLogo } from "@/components/BuildGridLogo";
 import { FloatingPanel } from "@/components/studio/FloatingPanel";
 import { BoxMediaAndNote } from "@/components/studio/BoxMediaAndNote";
@@ -81,13 +87,22 @@ type ToolMode =
   | "wall"
   | "pen"
   | "wire"
+  | "stamp"
   | "note"
   | "dsp"
   | "text"
   | "pan";
 
+interface HistorySnapshot {
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  notes: StickyNote[];
+  annotations: TextAnnotation[];
+  penPaths: PenPathItem[];
+}
+
 interface DragState {
-  kind: "node" | "note" | "resize" | "pan" | "edgeLabel";
+  kind: "node" | "note" | "resize" | "resizeW" | "resizeH" | "pan" | "edgeLabel";
   id?: string;
   startX: number;
   startY: number;
@@ -131,6 +146,67 @@ function getPortCoords(node: CanvasNode, port?: NodePort, fallbackSide: "left" |
   }
 }
 
+function buildWirePath(
+  p1: { x: number; y: number },
+  p2: { x: number; y: number },
+  style: CanvasEdge["wireStyle"] = "orthogonal",
+  parallelOffset = 0
+): string {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const dist = Math.hypot(dx, dy) || 1;
+
+  if (style === "straight") {
+    return `M ${p1.x} ${p1.y} L ${p2.x} ${p2.y}`;
+  }
+  if (style === "curve") {
+    const cx1 = p1.x + dx * 0.5;
+    const cx2 = p2.x - dx * 0.5;
+    return `M ${p1.x} ${p1.y} C ${cx1} ${p1.y}, ${cx2} ${p2.y}, ${p2.x} ${p2.y}`;
+  }
+  if (style === "arc") {
+    const rx = dist * 0.6;
+    const ry = dist * 0.6;
+    return `M ${p1.x} ${p1.y} A ${rx} ${ry} 0 0 1 ${p2.x} ${p2.y}`;
+  }
+  if (style === "zigzag") {
+    const steps = Math.max(4, Math.min(16, Math.floor(dist / 24)));
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    let d = `M ${p1.x} ${p1.y}`;
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const amp = i % 2 === 0 ? 8 : -8;
+      d += ` L ${p1.x + dx * t + nx * amp} ${p1.y + dy * t + ny * amp}`;
+    }
+    return d + ` L ${p2.x} ${p2.y}`;
+  }
+  if (style === "coil") {
+    // Guitar-cable spiral coil path
+    const loops = Math.max(4, Math.min(18, Math.floor(dist / 22)));
+    const nx = -dy / dist;
+    const ny = dx / dist;
+    let d = `M ${p1.x} ${p1.y}`;
+    for (let i = 0; i < loops; i++) {
+      const t0 = i / loops;
+      const t1 = (i + 0.5) / loops;
+      const t2 = (i + 1) / loops;
+      const cx = p1.x + dx * t1 + nx * 16;
+      const cy = p1.y + dy * t1 + ny * 16;
+      const ex = p1.x + dx * t2;
+      const ey = p1.y + dy * t2;
+      const sx = p1.x + dx * t0 - nx * 8;
+      const sy = p1.y + dy * t0 - ny * 8;
+      d += ` C ${sx} ${sy}, ${cx} ${cy}, ${ex} ${ey}`;
+    }
+    return d;
+  }
+
+  // Default orthogonal CAD stepped
+  const midX = (p1.x + p2.x) / 2 + parallelOffset;
+  return `M ${p1.x} ${p1.y} L ${midX} ${p1.y} L ${midX} ${p2.y} L ${p2.x} ${p2.y}`;
+}
+
 export default function StudioPage({ params }: { params: { projectId: string } }) {
   const defaults = useMemo(() => getDefaultWorkspace(params.projectId), [params.projectId]);
 
@@ -145,10 +221,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showRulers, setShowRulers] = useState(true);
   const [showGoldenRatio, setShowGoldenRatio] = useState(false);
   const [skinnyToolbar, setSkinnyToolbar] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"file" | "edit" | "view" | "window" | null>(null);
 
   const [layers, setLayers] = useState<LayerItem[]>(defaults.layers);
   const [nodes, setNodes] = useState<CanvasNode[]>(defaults.nodes);
   const [edges, setEdges] = useState<CanvasEdge[]>(defaults.edges);
+  const [penPaths, setPenPaths] = useState<PenPathItem[]>([]);
   const [notes, setNotes] = useState<StickyNote[]>(defaults.notes);
   const [annotations, setAnnotations] = useState<TextAnnotation[]>(defaults.annotations);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(defaults.checkpoints);
@@ -156,6 +234,15 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [floorPlan, setFloorPlan] = useState<FloorPlanState | null>(defaults.floorPlan);
   const [snippets, setSnippets] = useState<SnippetTemplate[]>(defaults.snippets);
   const [floorPlanHovered, setFloorPlanHovered] = useState(false);
+
+  // Undo / Redo history
+  const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+
+  // Pen & Wire style + Clone Stamp source
+  const [activeWireStyle, setActiveWireStyle] = useState<NonNullable<CanvasEdge["wireStyle"]>>("orthogonal");
+  const [drawingPen, setDrawingPen] = useState<Array<{ x: number; y: number }> | null>(null);
+  const [stampSourceNode, setStampSourceNode] = useState<CanvasNode | null>(null);
 
   const [activeCrew, setActiveCrew] = useState<CrewMember>(CREW_MEMBERS[0]);
   const [activeColorPreset, setActiveColorPreset] = useState(AUTHOR_COLOR_PRESETS[0]);
@@ -184,6 +271,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const dragRef = useRef<DragState | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const openFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Interactive wiring
   const [pendingWire, setPendingWire] = useState<PendingWire | null>(null);
@@ -196,6 +284,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showHelpModal, setShowHelpModal] = useState(false);
   const [cherryPickCp, setCherryPickCp] = useState<Checkpoint | null>(null);
   const [diffCheckpointId, setDiffCheckpointId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // 2-Point Scale Calibration
   const [calibrating, setCalibrating] = useState(false);
@@ -205,11 +294,69 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   // Chat input
   const [chatInput, setChatInput] = useState("");
 
+  function showToast(msg: string) {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2600);
+  }
+
+  const pushHistory = useCallback(() => {
+    setUndoStack((prev) => [
+      ...prev.slice(-39),
+      {
+        nodes: JSON.parse(JSON.stringify(nodes)),
+        edges: JSON.parse(JSON.stringify(edges)),
+        notes: JSON.parse(JSON.stringify(notes)),
+        annotations: JSON.parse(JSON.stringify(annotations)),
+        penPaths: JSON.parse(JSON.stringify(penPaths)),
+      },
+    ]);
+    setRedoStack([]);
+  }, [nodes, edges, notes, annotations, penPaths]);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const prevSnap = undoStack[undoStack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      nodes: JSON.parse(JSON.stringify(nodes)),
+      edges: JSON.parse(JSON.stringify(edges)),
+      notes: JSON.parse(JSON.stringify(notes)),
+      annotations: JSON.parse(JSON.stringify(annotations)),
+      penPaths: JSON.parse(JSON.stringify(penPaths)),
+    };
+    setRedoStack((r) => [...r, currentSnap]);
+    setUndoStack((u) => u.slice(0, -1));
+    setNodes(prevSnap.nodes);
+    setEdges(prevSnap.edges);
+    setNotes(prevSnap.notes);
+    setAnnotations(prevSnap.annotations);
+    setPenPaths(prevSnap.penPaths);
+  }, [undoStack, nodes, edges, notes, annotations, penPaths]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const nextSnap = redoStack[redoStack.length - 1];
+    const currentSnap: HistorySnapshot = {
+      nodes: JSON.parse(JSON.stringify(nodes)),
+      edges: JSON.parse(JSON.stringify(edges)),
+      notes: JSON.parse(JSON.stringify(notes)),
+      annotations: JSON.parse(JSON.stringify(annotations)),
+      penPaths: JSON.parse(JSON.stringify(penPaths)),
+    };
+    setUndoStack((u) => [...u, currentSnap]);
+    setRedoStack((r) => r.slice(0, -1));
+    setNodes(nextSnap.nodes);
+    setEdges(nextSnap.edges);
+    setNotes(nextSnap.notes);
+    setAnnotations(nextSnap.annotations);
+    setPenPaths(nextSnap.penPaths);
+  }, [redoStack, nodes, edges, notes, annotations, penPaths]);
+
   useEffect(() => {
     const stored = loadWorkspace(params.projectId);
     setLayers(stored.layers);
     setNodes(stored.nodes);
     setEdges(stored.edges);
+    setPenPaths(stored.penPaths || []);
     setNotes(stored.notes);
     setAnnotations(stored.annotations);
     setCheckpoints(stored.checkpoints);
@@ -226,6 +373,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       layers,
       nodes,
       edges,
+      penPaths,
       notes,
       annotations,
       checkpoints,
@@ -234,21 +382,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       snippets,
       updatedAt: new Date().toISOString(),
     });
-  }, [
-    hydrated,
-    params.projectId,
-    layers,
-    nodes,
-    edges,
-    notes,
-    annotations,
-    checkpoints,
-    updates,
-    floorPlan,
-    snippets,
-  ]);
+  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, notes, annotations, checkpoints, updates, floorPlan, snippets]);
 
-  // Keyboard shortcuts: Spacebar = Pan, Ctrl+D = Duplicate Selected
+  // Keyboard shortcuts: Spacebar = Pan, Ctrl+Z = Undo, Ctrl+Shift+Z = Redo, Ctrl+D = Duplicate, Ctrl+O = Open File, Delete = Delete Selected
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement)?.tagName;
@@ -257,15 +393,36 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       if (e.code === "Space") {
         e.preventDefault();
         setSpaceDown(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+        e.preventDefault();
+        openFileInputRef.current?.click();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
         if (selectedNodeId) {
           const orig = nodes.find((n) => n.id === selectedNodeId);
           if (orig) {
+            pushHistory();
             const id = "n-" + Date.now().toString(36);
             setNodes((prev) => [...prev, { ...orig, id, x: orig.x + 28, y: orig.y + 28 }]);
             setSelectedNodeId(id);
           }
+        }
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        if (selectedNodeId) {
+          pushHistory();
+          setNodes((prev) => prev.filter((n) => n.id !== selectedNodeId));
+          setEdges((prev) => prev.filter((ed) => ed.from !== selectedNodeId && ed.to !== selectedNodeId));
+          setSelectedNodeId(null);
+        } else if (selectedEdgeId) {
+          pushHistory();
+          setEdges((prev) => prev.filter((ed) => ed.id !== selectedEdgeId));
+          setSelectedEdgeId(null);
         }
       }
     }
@@ -278,7 +435,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [selectedNodeId, nodes]);
+  }, [selectedNodeId, selectedEdgeId, nodes, handleUndo, handleRedo, pushHistory]);
 
   const visibleLayerIds = useMemo(() => new Set(layers.filter((l) => l.visible).map((l) => l.id)), [layers]);
   const lockedLayerIds = useMemo(() => new Set(layers.filter((l) => l.locked).map((l) => l.id)), [layers]);
@@ -287,7 +444,6 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const selectedEdge = edges.find((e) => e.id === selectedEdgeId) || null;
   const diffCheckpoint = checkpoints.find((c) => c.id === diffCheckpointId) || null;
 
-  // Non-blocking Logic Advisor: flags unusual wiring without preventing freeform connections
   const logicWarnings = useMemo(() => {
     const warnings: string[] = [];
     edges.forEach((edge) => {
@@ -311,16 +467,6 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     };
   }, [diffCheckpoint, nodes]);
 
-  const diffEdgeIds = useMemo(() => {
-    if (!diffCheckpoint) return { added: new Set<string>(), removed: [] as CanvasEdge[] };
-    const cpIds = new Set(diffCheckpoint.edges.map((e) => e.id));
-    const curIds = new Set(edges.map((e) => e.id));
-    return {
-      added: new Set(edges.filter((e) => !cpIds.has(e.id)).map((e) => e.id)),
-      removed: diffCheckpoint.edges.filter((e) => !curIds.has(e.id)),
-    };
-  }, [diffCheckpoint, edges]);
-
   function clientToCanvas(clientX: number, clientY: number) {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
@@ -341,20 +487,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
 
   function toggleLock(id: string) {
     setLayers((prev) =>
-      prev.map((l) =>
-        l.id === id ? { ...l, locked: !l.locked, lockedBy: !l.locked ? activeCrew.name : undefined } : l
-      )
+      prev.map((l) => (l.id === id ? { ...l, locked: !l.locked, lockedBy: !l.locked ? activeCrew.name : undefined } : l))
     );
   }
 
   function duplicateLayer(layer: LayerItem) {
+    pushHistory();
     const newLayerId = `${layer.id}-copy-${Date.now().toString(36)}`;
-    const newLayer: LayerItem = {
-      ...layer,
-      id: newLayerId,
-      name: `${layer.name} Copy`,
-      locked: false,
-    };
+    const newLayer: LayerItem = { ...layer, id: newLayerId, name: `${layer.name} Copy`, locked: false };
     const clonedNodes = nodes
       .filter((n) => n.layerId === layer.id)
       .map((n, idx) => ({
@@ -368,11 +508,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setNodes((prev) => [...prev, ...clonedNodes]);
   }
 
-  function addNode(
-    type: "equipment" | "dsp" | "zone",
-    shape: CanvasNode["shape"] = "rect",
-    atPos?: { x: number; y: number }
-  ) {
+  function addNode(type: "equipment" | "dsp" | "zone", shape: CanvasNode["shape"] = "rect", atPos?: { x: number; y: number }) {
+    pushHistory();
     const id = "n-" + Date.now().toString(36);
     const layerId = type === "dsp" ? "layer-av-audio" : "layer-av-video";
     const labelMap: Record<NonNullable<CanvasNode["shape"]>, string> = {
@@ -386,7 +523,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     const newNode: CanvasNode = {
       id,
       label: labelMap[shape || "rect"],
-      subtitle: "Click inside to edit",
+      subtitle: "Double-click to edit",
       type,
       shape,
       layerId,
@@ -410,17 +547,42 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setTool("select");
   }
 
+  function handleOpenAnyFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.type.startsWith("image/") || file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") return;
+        setFloorPlan({
+          name: file.name,
+          dataUrl: reader.result,
+          fileType: file.name.toLowerCase().endsWith(".pdf") ? "pdf" : "image",
+          visible: true,
+          opacity: 0.55,
+          width: 960,
+          height: 620,
+          pxPerMeter: null,
+          unit: "m",
+        });
+        showToast(`Opened ${file.name} on canvas`);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      setShowImporter(true);
+    }
+  }
+
   function handleDropMediaOnNode(e: React.DragEvent, nodeId: string) {
     e.preventDefault();
     e.stopPropagation();
     const files = Array.from(e.dataTransfer.files || []);
     if (!files.length) return;
-
+    pushHistory();
     files.forEach((file) => {
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result !== "string") return;
-        const url = reader.result;
         const kind: MediaAttachment["kind"] = file.type.startsWith("video/")
           ? "video"
           : file.type.startsWith("audio/")
@@ -432,11 +594,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           id: "med-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
           kind,
           name: file.name,
-          url,
+          url: reader.result,
         };
-        setNodes((prev) =>
-          prev.map((n) => (n.id === nodeId ? { ...n, mediaItems: [...(n.mediaItems || []), item] } : n))
-        );
+        setNodes((prev) => prev.map((n) => (n.id === nodeId ? { ...n, mediaItems: [...(n.mediaItems || []), item] } : n)));
       };
       reader.readAsDataURL(file);
     });
@@ -448,6 +608,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result !== "string") return;
+      pushHistory();
       const id = "n-img-" + Date.now().toString(36);
       setNodes((prev) => [
         ...prev,
@@ -480,6 +641,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   }
 
   function addStickyNote(atPos?: { x: number; y: number }) {
+    pushHistory();
     const id = "sn-" + Date.now().toString(36);
     setNotes((prev) => [
       ...prev,
@@ -514,16 +676,10 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     };
     setCheckpoints((prev) => [cp, ...prev]);
     setUpdates((prev) => [
-      {
-        id: "u-" + Date.now().toString(36),
-        author: activeCrew.name,
-        color: activeCrew.color,
-        message: `Saved ${nextVer} (${cp.summary})`,
-        time,
-        checkpointTag: nextVer,
-      },
+      { id: "u-" + Date.now().toString(36), author: activeCrew.name, color: activeCrew.color, message: `Saved ${nextVer}`, time, checkpointTag: nextVer },
       ...prev,
     ]);
+    showToast(`Saved Checkpoint ${nextVer}`);
   }
 
   function handlePortClick(e: React.MouseEvent, node: CanvasNode, port: NodePort) {
@@ -554,6 +710,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         setPendingWire(null);
         return;
       }
+      pushHistory();
       const newEdge: CanvasEdge = {
         id: "e-" + Date.now().toString(36),
         from: pendingWire.fromNodeId,
@@ -564,6 +721,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         label: pendingWire.signal.charAt(0).toUpperCase() + pendingWire.signal.slice(1),
         color: pendingWire.color,
         signalType: pendingWire.signal,
+        wireStyle: activeWireStyle,
         resolution: pendingWire.signal === "video" ? "1080p" : undefined,
         labelSide: "top",
         cableId: `CBL-${Math.floor(100 + Math.random() * 900)}`,
@@ -578,6 +736,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   function createQuickConnection(e: React.FormEvent) {
     e.preventDefault();
     if (!quickConnectNodeId || !qcTargetId) return;
+    pushHistory();
     const colorMap: Record<NonNullable<CanvasEdge["signalType"]>, { color: string; layerId: string }> = {
       video: { color: "#eab308", layerId: "layer-av-video" },
       audio: { color: "#ef4444", layerId: "layer-av-audio" },
@@ -596,6 +755,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       label: qcLabel.trim() || qcSignal.toUpperCase(),
       color: meta.color,
       signalType: qcSignal,
+      wireStyle: activeWireStyle,
       resolution: qcSignal === "video" ? qcResolution : undefined,
       labelSide: "right",
     };
@@ -606,6 +766,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   }
 
   function handleCanvasPointerDown(e: React.PointerEvent) {
+    setOpenMenu(null);
     const pos = clientToCanvas(e.clientX, e.clientY);
 
     if (calibrating) {
@@ -613,9 +774,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       if (next.length >= 2) {
         const pxDist = Math.hypot(next[1].x - next[0].x, next[1].y - next[0].y);
         const realDist = parseFloat(calibDistance) || 10;
-        if (floorPlan && pxDist > 5) {
-          setFloorPlan({ ...floorPlan, pxPerMeter: pxDist / realDist });
-        }
+        if (floorPlan && pxDist > 5) setFloorPlan({ ...floorPlan, pxPerMeter: pxDist / realDist });
         setCalibrating(false);
         setCalibPoints([]);
       } else {
@@ -629,6 +788,27 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       return;
     }
 
+    if (tool === "pen") {
+      setDrawingPen([pos]);
+      return;
+    }
+
+    if (tool === "stamp" && stampSourceNode) {
+      pushHistory();
+      const id = "n-stamp-" + Date.now().toString(36);
+      setNodes((prev) => [
+        ...prev,
+        {
+          ...JSON.parse(JSON.stringify(stampSourceNode)),
+          id,
+          x: Math.round(pos.x - stampSourceNode.width / 2),
+          y: Math.round(pos.y - stampSourceNode.height / 2),
+        },
+      ]);
+      setSelectedNodeId(id);
+      return;
+    }
+
     if (tool === "box") return addNode("equipment", "rect", pos);
     if (tool === "dsp") return addNode("dsp", "rect", pos);
     if (tool === "circle") return addNode("zone", "circle", pos);
@@ -636,6 +816,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     if (tool === "wall") return addNode("zone", "wall", pos);
     if (tool === "note") return addStickyNote(pos);
     if (tool === "text") {
+      pushHistory();
       const id = "txt-" + Date.now().toString(36);
       setAnnotations((prev) => [
         ...prev,
@@ -654,6 +835,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   function handlePointerMove(e: React.PointerEvent) {
     const pos = clientToCanvas(e.clientX, e.clientY);
     setMouseCanvasPos(pos);
+
+    if (drawingPen) {
+      setDrawingPen((prev) => (prev ? [...prev, pos] : null));
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag) return;
 
@@ -666,33 +853,45 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     const snap = (v: number) => Math.round(v / 8) * 8;
 
     if (drag.kind === "node" && drag.id) {
-      setNodes((prev) =>
-        prev.map((n) => (n.id === drag.id ? { ...n, x: snap(drag.origX + dx), y: snap(drag.origY + dy) } : n))
-      );
+      setNodes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, x: snap(drag.origX + dx), y: snap(drag.origY + dy) } : n)));
     } else if (drag.kind === "resize" && drag.id && drag.origW && drag.origH) {
       setNodes((prev) =>
         prev.map((n) =>
-          n.id === drag.id
-            ? { ...n, width: Math.max(120, drag.origW! + dx), height: Math.max(24, drag.origH! + dy) }
-            : n
+          n.id === drag.id ? { ...n, width: Math.max(96, drag.origW! + dx), height: Math.max(24, drag.origH! + dy) } : n
         )
       );
+    } else if (drag.kind === "resizeW" && drag.id && drag.origW) {
+      setNodes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, width: Math.max(96, drag.origW! + dx) } : n)));
+    } else if (drag.kind === "resizeH" && drag.id && drag.origH) {
+      setNodes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, height: Math.max(24, drag.origH! + dy) } : n)));
     } else if (drag.kind === "note" && drag.id) {
-      setNotes((prev) =>
-        prev.map((n) => (n.id === drag.id ? { ...n, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : n))
-      );
+      setNotes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : n)));
     } else if (drag.kind === "edgeLabel" && drag.id) {
       setEdges((prev) =>
         prev.map((edge) =>
-          edge.id === drag.id
-            ? { ...edge, labelOffsetX: Math.round(drag.origX + dx), labelOffsetY: Math.round(drag.origY + dy) }
-            : edge
+          edge.id === drag.id ? { ...edge, labelOffsetX: Math.round(drag.origX + dx), labelOffsetY: Math.round(drag.origY + dy) } : edge
         )
       );
     }
   }
 
   function handlePointerUp() {
+    if (drawingPen && drawingPen.length > 1) {
+      pushHistory();
+      const penStyle = activeWireStyle === "orthogonal" ? "curve" : activeWireStyle;
+      setPenPaths((prev) => [
+        ...prev,
+        {
+          id: "pen-" + Date.now().toString(36),
+          points: drawingPen,
+          style: penStyle,
+          color: "#38bdf8",
+          strokeWidth: 2.5,
+          layerId: "layer-av",
+        },
+      ]);
+    }
+    setDrawingPen(null);
     dragRef.current = null;
   }
 
@@ -719,51 +918,149 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     theme === "light" ? "bg-white border-slate-300" : theme === "system" ? "bg-[#2b2d30] border-zinc-700" : "bg-[#0f172a] border-slate-800";
 
   return (
-    <div
-      style={{ filter: `brightness(${brightness}%)` }}
-      className={`h-screen w-screen flex flex-col overflow-hidden select-none ${themeBg}`}
-    >
-      {/* Top Photoshop-Style Menu Bar & Controls */}
-      <header className={`no-print flex items-center justify-between gap-2 px-3 py-1.5 border-b flex-wrap z-30 ${headerBg}`}>
-        <div className="flex items-center gap-2.5">
+    <div style={{ filter: `brightness(${brightness}%)` }} className={`h-screen w-screen flex flex-col overflow-hidden select-none ${themeBg}`}>
+      {/* Hidden File Inputs */}
+      <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
+      <input ref={openFileInputRef} type="file" accept=".json,.csv,.txt,.dxf,.pdf,image/*" className="hidden" onChange={handleOpenAnyFile} />
+
+      {/* Top Photoshop Menu Bar + Undo/Redo + Controls */}
+      <header className={`no-print flex items-center justify-between gap-2 px-3 py-1.5 border-b flex-wrap z-40 relative ${headerBg}`}>
+        <div className="flex items-center gap-2">
           <Link href="/" className="p-1 rounded-lg hover:bg-slate-700/30" title="Back to Landing Page">
             <ArrowLeft className="w-4 h-4" />
           </Link>
-          <BuildGridLogo size={24} />
-          <div className="text-xs font-bold tracking-tight">BuildGrid Studio</div>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30">
-            {params.projectId} • {activeRevision}
-          </span>
+          <BuildGridLogo size={22} />
+          <span className="text-xs font-bold">BuildGrid</span>
 
-          {/* Classic Menu Strip */}
-          {proMode && (
-            <div className="hidden xl:flex items-center gap-1 ml-2 text-[11px] font-medium">
-              <button onClick={() => setShowRulers((v) => !v)} className={`px-2 py-1 rounded ${showRulers ? "bg-sky-600/20 text-sky-400" : "hover:bg-slate-700/30"}`}>
-                <Ruler className="w-3 h-3 inline mr-1" />Rulers
+          {/* Photoshop File / Edit / View / Window Menus */}
+          <div className="flex items-center gap-0.5 text-[11px] font-medium relative">
+            <div className="relative">
+              <button onClick={() => setOpenMenu(openMenu === "file" ? null : "file")} className="px-2 py-1 rounded hover:bg-slate-700/30">
+                File
               </button>
-              <button onClick={() => setShowGoldenRatio((v) => !v)} className={`px-2 py-1 rounded ${showGoldenRatio ? "bg-amber-500/20 text-amber-300" : "hover:bg-slate-700/30"}`}>
-                <Compass className="w-3 h-3 inline mr-1" />φ 1.618
-              </button>
-              <button onClick={() => setShowFloorPlanModal(true)} className="px-2 py-1 rounded hover:bg-slate-700/30">
-                <MapIcon className="w-3 h-3 inline mr-1 text-amber-400" />Floor Plan
-              </button>
-              <button onClick={() => setShowVideoExport(true)} className="px-2 py-1 rounded hover:bg-slate-700/30">
-                <Film className="w-3 h-3 inline mr-1 text-purple-400" />AV1 Video
-              </button>
-              <button onClick={() => setShowHelpModal(true)} className="px-2 py-1 rounded hover:bg-slate-700/30">
-                <HelpCircle className="w-3 h-3 inline mr-1 text-sky-400" />Lessons
-              </button>
+              {openMenu === "file" && (
+                <div className="absolute left-0 top-full mt-1 w-52 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1 text-slate-200 z-50">
+                  <button onClick={() => { openFileInputRef.current?.click(); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between">
+                    <span className="inline-flex items-center gap-1.5"><FolderOpen className="w-3.5 h-3.5" /> Open File...</span>
+                    <span className="opacity-50">Ctrl+O</span>
+                  </button>
+                  <button onClick={() => { setShowImporter(true); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800">
+                    Import AI / DXF / Visio / PDF...
+                  </button>
+                  <button onClick={() => { saveCheckpoint(); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between">
+                    <span className="inline-flex items-center gap-1.5"><Save className="w-3.5 h-3.5" /> Save Checkpoint</span>
+                    <span className="opacity-50">Ctrl+S</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      saveCustomTemplate({
+                        title: `${params.projectId} Template`,
+                        subtitle: `${nodes.length} blocks • ${edges.length} wires`,
+                        disciplines: ["Custom", "AV"],
+                        nodes,
+                        edges,
+                        layers,
+                      });
+                      showToast("Saved as reusable Template!");
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-800"
+                  >
+                    Save Canvas as Template...
+                  </button>
+                  <div className="border-t border-slate-800 my-1" />
+                  <button onClick={() => { window.print(); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800">
+                    Export PDF (WhatsApp)
+                  </button>
+                  <button onClick={() => { setShowVideoExport(true); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800">
+                    Export AV1 Walkthrough Video
+                  </button>
+                </div>
+              )}
             </div>
-          )}
+
+            <div className="relative">
+              <button onClick={() => setOpenMenu(openMenu === "edit" ? null : "edit")} className="px-2 py-1 rounded hover:bg-slate-700/30">
+                Edit
+              </button>
+              {openMenu === "edit" && (
+                <div className="absolute left-0 top-full mt-1 w-48 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1 text-slate-200 z-50">
+                  <button onClick={() => { handleUndo(); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between">
+                    <span>Undo</span><span className="opacity-50">Ctrl+Z</span>
+                  </button>
+                  <button onClick={() => { handleRedo(); setOpenMenu(null); }} className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between">
+                    <span>Redo</span><span className="opacity-50">Ctrl+Shift+Z</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (selectedNode) {
+                        pushHistory();
+                        const id = "n-" + Date.now().toString(36);
+                        setNodes((prev) => [...prev, { ...selectedNode, id, x: selectedNode.x + 28, y: selectedNode.y + 28 }]);
+                        setSelectedNodeId(id);
+                      }
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between"
+                  >
+                    <span>Duplicate</span><span className="opacity-50">Ctrl+D</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button onClick={() => setShowRulers((v) => !v)} className={`px-2 py-1 rounded ${showRulers ? "text-sky-400" : "hover:bg-slate-700/30"}`}>
+              <Ruler className="w-3 h-3 inline mr-1" />Rulers
+            </button>
+            <button onClick={() => setShowGoldenRatio((v) => !v)} className={`px-2 py-1 rounded ${showGoldenRatio ? "text-amber-300" : "hover:bg-slate-700/30"}`}>
+              <Compass className="w-3 h-3 inline mr-1" />φ 1.618
+            </button>
+            <button onClick={() => setShowHelpModal(true)} className="px-2 py-1 rounded hover:bg-slate-700/30">
+              <HelpCircle className="w-3 h-3 inline mr-1 text-sky-400" />Help
+            </button>
+          </div>
+
+          {/* Undo / Redo Arrows */}
+          <div className="flex items-center gap-0.5 ml-1 border border-slate-700/70 rounded-lg p-0.5">
+            <button
+              onClick={handleUndo}
+              disabled={undoStack.length === 0}
+              title={`Undo (Ctrl+Z) — ${undoStack.length} step(s)`}
+              className="p-1 rounded hover:bg-slate-700/40 disabled:opacity-30"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={handleRedo}
+              disabled={redoStack.length === 0}
+              title={`Redo (Ctrl+Shift+Z) — ${redoStack.length} step(s)`}
+              className="p-1 rounded hover:bg-slate-700/40 disabled:opacity-30"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        {/* Center Controls: Simple/Pro, Logic Advisor, Theme/Brightness, Snapshot, PDF */}
+        {/* Center Controls */}
         <div className="flex items-center gap-2 flex-wrap">
-          {logicWarnings.length > 0 && (
-            <span
-              title={logicWarnings.join("\n")}
-              className="px-2 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1 cursor-help"
+          {(tool === "wire" || tool === "pen") && (
+            <select
+              value={activeWireStyle}
+              onChange={(e) => setActiveWireStyle(e.target.value as NonNullable<CanvasEdge["wireStyle"]>)}
+              className="px-2 py-1 rounded-lg bg-slate-900 border border-sky-500/60 text-[11px] font-semibold text-sky-300"
+              title="Wire / Pen Stroke Style"
             >
+              <option value="orthogonal">CAD Stepped</option>
+              <option value="straight">Straight Line</option>
+              <option value="curve">Smooth Curve</option>
+              <option value="arc">Semicircle / Arc</option>
+              <option value="zigzag">Zigzag</option>
+              <option value="coil">Guitar Cable Coil</option>
+            </select>
+          )}
+
+          {logicWarnings.length > 0 && (
+            <span title={logicWarnings.join("\n")} className="px-2 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-semibold inline-flex items-center gap-1">
               <AlertTriangle className="w-3 h-3" /> {logicWarnings.length} Logic Tip
             </span>
           )}
@@ -779,26 +1076,11 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             <span className={proMode ? "text-sky-400" : "text-slate-400"}>Pro</span>
           </button>
 
-          {/* Theme + Brightness */}
           <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg border border-slate-700/60 text-xs">
-            <button onClick={() => setTheme("dark")} className={`p-1 rounded ${theme === "dark" ? "bg-sky-600 text-white" : "opacity-60"}`} title="Dark">
-              <Moon className="w-3 h-3" />
-            </button>
-            <button onClick={() => setTheme("system")} className={`p-1 rounded ${theme === "system" ? "bg-sky-600 text-white" : "opacity-60"}`} title="Neutral Gray">
-              <Monitor className="w-3 h-3" />
-            </button>
-            <button onClick={() => setTheme("light")} className={`p-1 rounded ${theme === "light" ? "bg-sky-600 text-white" : "opacity-60"}`} title="Light">
-              <Sun className="w-3 h-3" />
-            </button>
-            <input
-              type="range"
-              min={65}
-              max={120}
-              value={brightness}
-              onChange={(e) => setBrightness(Number(e.target.value))}
-              title={`Brightness: ${brightness}%`}
-              className="w-12 accent-sky-500"
-            />
+            <button onClick={() => setTheme("dark")} className={`p-1 rounded ${theme === "dark" ? "bg-sky-600 text-white" : "opacity-60"}`}><Moon className="w-3 h-3" /></button>
+            <button onClick={() => setTheme("system")} className={`p-1 rounded ${theme === "system" ? "bg-sky-600 text-white" : "opacity-60"}`}><Monitor className="w-3 h-3" /></button>
+            <button onClick={() => setTheme("light")} className={`p-1 rounded ${theme === "light" ? "bg-sky-600 text-white" : "opacity-60"}`}><Sun className="w-3 h-3" /></button>
+            <input type="range" min={65} max={120} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} className="w-12 accent-sky-500" />
           </div>
 
           <button
@@ -810,11 +1092,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             <Camera className="w-3.5 h-3.5" /> Snapshot
           </button>
 
-          <button
-            onClick={() => window.print()}
-            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1"
-          >
-            <Printer className="w-3.5 h-3.5" /> WhatsApp PDF
+          <button onClick={() => window.print()} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1">
+            <Printer className="w-3.5 h-3.5" /> PDF
           </button>
         </div>
 
@@ -825,7 +1104,6 @@ export default function StudioPage({ params }: { params: { projectId: string } }
               <button
                 key={member.id}
                 onClick={() => setActiveCrew(member)}
-                title={`Active engineer: ${member.name}`}
                 className={`w-6 h-6 rounded-full ${member.bgClass} text-[10px] font-bold flex items-center justify-center border-2 ${
                   activeCrew.id === member.id ? "border-white scale-110 z-10" : "border-slate-900 opacity-75"
                 }`}
@@ -834,55 +1112,41 @@ export default function StudioPage({ params }: { params: { projectId: string } }
               </button>
             ))}
           </div>
-
-          <button onClick={() => setShowToolbar((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]" title="Toggle Toolbar">
-            Tools
-          </button>
-          <button onClick={() => setShowLayersPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]" title="Toggle Layers">
-            Layers
-          </button>
-          <button onClick={() => setShowRightPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]" title="Toggle Inspector">
-            Panels
-          </button>
+          <button onClick={() => setShowToolbar((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Tools</button>
+          <button onClick={() => setShowLayersPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Layers</button>
+          <button onClick={() => setShowRightPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Panels</button>
           <Link href="/c/museum-8f3k9a" className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 text-white">
             Share
           </Link>
         </div>
       </header>
 
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div className="no-print fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-semibold shadow-xl">
+          {toastMsg}
+        </div>
+      )}
+
       {/* Calibration / Diff Banners */}
       {calibrating && (
         <div className="no-print bg-amber-500/15 border-b border-amber-500/40 px-4 py-1.5 flex items-center justify-between text-xs">
           <div className="flex items-center gap-3">
-            <span className="font-bold text-amber-300">
-              Scale Calibration: Click {calibPoints.length === 0 ? "Point A" : "Point B"} on the floor plan
-            </span>
-            <input
-              type="number"
-              value={calibDistance}
-              onChange={(e) => setCalibDistance(e.target.value)}
-              className="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs"
-            />
+            <span className="font-bold text-amber-300">Scale Calibration: Click {calibPoints.length === 0 ? "Point A" : "Point B"}</span>
+            <input type="number" value={calibDistance} onChange={(e) => setCalibDistance(e.target.value)} className="w-16 px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-xs" />
             <span>meters</span>
           </div>
-          <button onClick={() => { setCalibrating(false); setCalibPoints([]); }} className="px-2 py-0.5 rounded bg-slate-800">
-            Cancel
-          </button>
+          <button onClick={() => { setCalibrating(false); setCalibPoints([]); }} className="px-2 py-0.5 rounded bg-slate-800">Cancel</button>
         </div>
       )}
 
-      {diffCheckpoint && (
-        <div className="no-print bg-slate-900 border-b border-slate-700 px-4 py-1 flex items-center justify-between text-xs">
-          <div className="flex items-center gap-4">
-            <span className="font-bold text-sky-300 inline-flex items-center gap-1">
-              <GitCompare className="w-3.5 h-3.5" /> Diff vs {diffCheckpoint.version}
-            </span>
-            <span className="text-emerald-400">Green = Added ({diffNodeIds.added.size})</span>
-            <span className="text-rose-400">Red = Removed ({diffNodeIds.removed.length})</span>
-          </div>
-          <button onClick={() => setDiffCheckpointId(null)} className="px-2 py-0.5 rounded bg-slate-800">
-            Exit Diff
-          </button>
+      {tool === "stamp" && (
+        <div className="no-print bg-sky-500/15 border-b border-sky-500/40 px-4 py-1 text-xs text-sky-300 flex items-center justify-between">
+          <span>
+            <strong>Clone Stamp Tool:</strong>{" "}
+            {stampSourceNode ? `Sampled "${stampSourceNode.label}" — click anywhere on canvas to stamp clones.` : "Click any existing block to sample it first."}
+          </span>
+          <button onClick={() => setTool("select")} className="px-2 py-0.5 rounded bg-slate-800 text-white">Done</button>
         </div>
       )}
 
@@ -893,23 +1157,16 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <>
             <div className="no-print absolute top-0 left-5 right-0 h-5 bg-slate-900/90 border-b border-slate-700/70 z-10 flex items-end text-[9px] font-mono text-slate-400 overflow-hidden pointer-events-none">
               {Array.from({ length: 24 }).map((_, i) => (
-                <div key={i} className="w-[100px] shrink-0 border-l border-slate-700 pl-1">
-                  {i * 100}
-                </div>
+                <div key={i} className="w-[100px] shrink-0 border-l border-slate-700 pl-1">{i * 100}</div>
               ))}
             </div>
             <div className="no-print absolute top-5 left-0 bottom-0 w-5 bg-slate-900/90 border-r border-slate-700/70 z-10 flex flex-col text-[9px] font-mono text-slate-400 overflow-hidden pointer-events-none">
               {Array.from({ length: 14 }).map((_, i) => (
-                <div key={i} className="h-[100px] shrink-0 border-t border-slate-700 pt-0.5 pl-0.5">
-                  {i * 100}
-                </div>
+                <div key={i} className="h-[100px] shrink-0 border-t border-slate-700 pt-0.5 pl-0.5">{i * 100}</div>
               ))}
             </div>
           </>
         )}
-
-        {/* Hidden Image Upload Input */}
-        <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
 
         {/* Floating Draggable Photoshop Toolbar */}
         {showToolbar && (
@@ -922,11 +1179,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             theme={theme}
             onClose={() => setShowToolbar(false)}
             headerExtra={
-              <button
-                onClick={() => setSkinnyToolbar((v) => !v)}
-                className="text-[9px] px-1 rounded bg-slate-700/50 hover:bg-slate-600/60"
-                title="Toggle Skinny / Expanded Toolbar"
-              >
+              <button onClick={() => setSkinnyToolbar((v) => !v)} className="text-[9px] px-1 rounded bg-slate-700/50">
                 {skinnyToolbar ? "»" : "«"}
               </button>
             }
@@ -939,8 +1192,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   { id: "circle", label: "Circle", icon: Circle, color: "text-emerald-400" },
                   { id: "polygon", label: "Polygon", icon: Hexagon, color: "text-violet-400" },
                   { id: "wall", label: "Wall/Line", icon: Minus, color: "text-amber-300" },
-                  { id: "pen", label: "Pen", icon: PenTool, color: "text-pink-400" },
+                  { id: "pen", label: "Pen / Coil", icon: PenTool, color: "text-pink-400" },
                   { id: "wire", label: "Wire", icon: Cable, color: "text-cyan-400" },
+                  { id: "stamp", label: "Clone Stamp", icon: Stamp, color: "text-orange-400" },
                   { id: "dsp", label: "DSP Block", icon: Cpu, color: "text-blue-400" },
                   { id: "note", label: "Sticky Note", icon: StickyIcon, color: "text-amber-400" },
                   { id: "text", label: "Text", icon: Type, color: "text-emerald-300" },
@@ -955,7 +1209,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       setTool(item.id);
                       if (item.id !== "wire") setPendingWire(null);
                     }}
-                    className={`px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 transition ${
+                    className={`px-2 py-1 rounded-lg text-xs flex items-center gap-2 transition ${
                       tool === item.id ? "bg-sky-600 text-white" : "hover:bg-slate-700/40"
                     }`}
                     title={item.label}
@@ -966,33 +1220,21 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 );
               })}
 
-              <button
-                onClick={() => imageInputRef.current?.click()}
-                className="px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-slate-700/40"
-                title="Add Photo / Collage"
-              >
+              <button onClick={() => imageInputRef.current?.click()} className="px-2 py-1 rounded-lg text-xs flex items-center gap-2 hover:bg-slate-700/40">
                 <ImageIcon className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 {!skinnyToolbar && <span>Photo</span>}
               </button>
 
-              <button
-                onClick={() => setShowImporter(true)}
-                className="px-2 py-1.5 rounded-lg text-xs flex items-center gap-2 hover:bg-slate-700/40"
-                title="AI & DSP Importer"
-              >
+              <button onClick={() => setShowImporter(true)} className="px-2 py-1 rounded-lg text-xs flex items-center gap-2 hover:bg-slate-700/40">
                 <Sparkles className="w-3.5 h-3.5 text-violet-400 shrink-0" />
-                {!skinnyToolbar && <span>AI Import</span>}
+                {!skinnyToolbar && <span>AI / CAD</span>}
               </button>
 
               <div className="border-t border-slate-700/50 my-1" />
               <div className="flex items-center justify-between gap-1">
-                <button onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))} className="p-1 rounded hover:bg-slate-700/40">
-                  <ZoomOut className="w-3.5 h-3.5" />
-                </button>
+                <button onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))} className="p-1 rounded hover:bg-slate-700/40"><ZoomOut className="w-3.5 h-3.5" /></button>
                 {!skinnyToolbar && <span className="text-[10px] opacity-70">{Math.round(zoom * 100)}%</span>}
-                <button onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.1).toFixed(2))))} className="p-1 rounded hover:bg-slate-700/40">
-                  <ZoomIn className="w-3.5 h-3.5" />
-                </button>
+                <button onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.1).toFixed(2))))} className="p-1 rounded hover:bg-slate-700/40"><ZoomIn className="w-3.5 h-3.5" /></button>
               </div>
             </div>
           </FloatingPanel>
@@ -1004,9 +1246,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             title="Layers"
             icon={<Layers className="w-3.5 h-3.5 text-sky-400" />}
             defaultX={26}
-            defaultY={460}
+            defaultY={490}
             defaultW={235}
-            defaultH={230}
+            defaultH={215}
             theme={theme}
             onClose={() => setShowLayersPanel(false)}
           >
@@ -1033,9 +1275,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       </button>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => duplicateLayer(layer)} title="Duplicate Layer" className="opacity-60 hover:opacity-100">
-                        <CopyPlus className="w-3 h-3" />
-                      </button>
+                      <button onClick={() => duplicateLayer(layer)} title="Duplicate Layer" className="opacity-60 hover:opacity-100"><CopyPlus className="w-3 h-3" /></button>
                       <button onClick={() => toggleLock(layer.id)} title="Lock Layer" className="opacity-75 hover:opacity-100">
                         {layer.locked ? <Lock className="w-3 h-3 text-amber-400" /> : <Unlock className="w-3 h-3" />}
                       </button>
@@ -1053,7 +1293,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           className={`w-full h-full relative overflow-hidden ${
-            tool === "pan" || spaceDown ? "cursor-grab active:cursor-grabbing" : calibrating ? "cursor-crosshair" : "cursor-default"
+            tool === "pan" || spaceDown ? "cursor-grab active:cursor-grabbing" : tool === "pen" || calibrating ? "cursor-crosshair" : "cursor-default"
           }`}
           style={{
             backgroundImage:
@@ -1062,11 +1302,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
         >
-          <div
-            style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }}
-            className="absolute inset-0 w-[1800px] h-[1100px]"
-          >
-            {/* Floor Plan Underlay with Hover Enlarged Preview */}
+          <div style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }} className="absolute inset-0 w-[1800px] h-[1100px]">
+            {/* Floor Plan Underlay */}
             {floorPlan && floorPlan.visible && (
               <div
                 onMouseEnter={() => setFloorPlanHovered(true)}
@@ -1098,13 +1335,11 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 <rect x={160} y={60} width={971} height={600} fill="none" stroke="#f59e0b" strokeWidth={1.5} strokeDasharray="6 4" />
                 <line x1={760} y1={60} x2={760} y2={660} stroke="#f59e0b" strokeWidth={1.2} strokeDasharray="4 4" />
                 <line x1={760} y1={431} x2={1131} y2={431} stroke="#f59e0b" strokeWidth={1.2} strokeDasharray="4 4" />
-                <text x={170} y={80} fill="#fbbf24" fontSize="11" fontWeight="bold">
-                  Golden Ratio Guide (φ = 1.618)
-                </text>
+                <text x={170} y={80} fill="#fbbf24" fontSize="11" fontWeight="bold">Golden Ratio Guide (φ = 1.618)</text>
               </svg>
             )}
 
-            {/* SVG Wires + Individually Movable Side-Offset Labels */}
+            {/* SVG Wires + Free-Draw Pen Paths (Curves, Arcs, Zigzag, Guitar Cable Coil) */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
               {edges
                 .filter((e) => visibleLayerIds.has(e.layerId))
@@ -1116,53 +1351,21 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   const toPort = to.ports?.find((p) => p.id === edge.toPortId);
                   const p1 = getPortCoords(from, fromPort, "right");
                   const p2 = getPortCoords(to, toPort, "left");
-                  // Slight parallel offset so multiple wires between same nodes never overlap
                   const parallelOffset = (edgeIdx % 3 - 1) * 10;
-                  const midX = (p1.x + p2.x) / 2 + parallelOffset;
-                  const pathD = `M ${p1.x} ${p1.y} L ${midX} ${p1.y} L ${midX} ${p2.y} L ${p2.x} ${p2.y}`;
-                  const isAddedDiff = diffEdgeIds.added.has(edge.id);
-                  const strokeColor = isAddedDiff ? "#22c55e" : edge.color;
+                  const pathD = buildWirePath(p1, p2, edge.wireStyle || "orthogonal", parallelOffset);
+                  const strokeColor = edge.color;
                   const isSelected = selectedEdgeId === edge.id;
 
-                  const baseLabelX =
-                    edge.labelSide === "left"
-                      ? midX - 42
-                      : edge.labelSide === "right"
-                        ? midX + 42
-                        : midX;
-                  const baseLabelY =
-                    edge.labelSide === "bottom" ? (p1.y + p2.y) / 2 + 16 : (p1.y + p2.y) / 2 - 8;
+                  const midX = (p1.x + p2.x) / 2 + parallelOffset;
+                  const baseLabelX = edge.labelSide === "left" ? midX - 42 : edge.labelSide === "right" ? midX + 42 : midX;
+                  const baseLabelY = edge.labelSide === "bottom" ? (p1.y + p2.y) / 2 + 16 : (p1.y + p2.y) / 2 - 8;
                   const labelX = baseLabelX + (edge.labelOffsetX || 0);
                   const labelY = baseLabelY + (edge.labelOffsetY || 0);
-                  const distMeters = floorPlan?.pxPerMeter ? Math.hypot(p2.x - p1.x, p2.y - p1.y) / floorPlan.pxPerMeter : null;
 
                   return (
                     <g key={edge.id} className="pointer-events-auto cursor-pointer">
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={14}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setSelectedEdgeId(edge.id);
-                          setSelectedNodeId(null);
-                          setRightTab("asset");
-                        }}
-                      />
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke={strokeColor}
-                        strokeWidth={isSelected ? 3.5 : 2.25}
-                        strokeDasharray={isAddedDiff ? "6 3" : undefined}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setSelectedEdgeId(edge.id);
-                          setSelectedNodeId(null);
-                          setRightTab("asset");
-                        }}
-                      />
+                      <path d={pathD} fill="none" stroke="transparent" strokeWidth={14} onClick={(ev) => { ev.stopPropagation(); setSelectedEdgeId(edge.id); setSelectedNodeId(null); setRightTab("asset"); }} />
+                      <path d={pathD} fill="none" stroke={strokeColor} strokeWidth={isSelected ? 3.5 : 2.25} onClick={(ev) => { ev.stopPropagation(); setSelectedEdgeId(edge.id); setSelectedNodeId(null); setRightTab("asset"); }} />
                       <text
                         x={labelX}
                         y={labelY}
@@ -1176,38 +1379,42 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                           setSelectedEdgeId(edge.id);
                           setSelectedNodeId(null);
                           setRightTab("asset");
-                          dragRef.current = {
-                            kind: "edgeLabel",
-                            id: edge.id,
-                            startX: ev.clientX,
-                            startY: ev.clientY,
-                            origX: edge.labelOffsetX || 0,
-                            origY: edge.labelOffsetY || 0,
-                          };
+                          dragRef.current = { kind: "edgeLabel", id: edge.id, startX: ev.clientX, startY: ev.clientY, origX: edge.labelOffsetX || 0, origY: edge.labelOffsetY || 0 };
                         }}
                       >
-                        {edge.label}
-                        {edge.resolution ? ` (${edge.resolution})` : ""}
-                        {distMeters ? ` • ${distMeters.toFixed(1)}m` : ""}
+                        {edge.label}{edge.resolution ? ` (${edge.resolution})` : ""}
                       </text>
                     </g>
                   );
                 })}
 
-              {pendingWire && (
-                <line
-                  x1={pendingWire.x1}
-                  y1={pendingWire.y1}
-                  x2={mouseCanvasPos.x}
-                  y2={mouseCanvasPos.y}
-                  stroke={pendingWire.color}
+              {/* Saved Pen Paths */}
+              {penPaths.map((p) => {
+                if (p.points.length < 2) return null;
+                const d =
+                  p.style === "coil" || p.style === "zigzag" || p.style === "arc"
+                    ? buildWirePath(p.points[0], p.points[p.points.length - 1], p.style)
+                    : p.points.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x} ${pt.y}`).join(" ");
+                return <path key={p.id} d={d} fill="none" stroke={p.color} strokeWidth={p.strokeWidth} strokeLinecap="round" />;
+              })}
+
+              {/* Live Pen Stroke Preview */}
+              {drawingPen && drawingPen.length > 1 && (
+                <path
+                  d={drawingPen.map((pt, i) => `${i === 0 ? "M" : "L"} ${pt.x} ${pt.y}`).join(" ")}
+                  fill="none"
+                  stroke="#38bdf8"
                   strokeWidth={2.5}
-                  strokeDasharray="5 4"
+                  strokeDasharray="4 3"
                 />
+              )}
+
+              {pendingWire && (
+                <line x1={pendingWire.x1} y1={pendingWire.y1} x2={mouseCanvasPos.x} y2={mouseCanvasPos.y} stroke={pendingWire.color} strokeWidth={2.5} strokeDasharray="5 4" />
               )}
             </svg>
 
-            {/* Nodes (Equipment, DSP, Vector Shapes, Photo Collage, Drop Target) */}
+            {/* Nodes with Highlight, Multi-Handle Resize & Auto-Scaling Text */}
             {nodes
               .filter((n) => visibleLayerIds.has(n.layerId))
               .map((node) => {
@@ -1215,12 +1422,10 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 const isSelected = selectedNodeId === node.id;
                 const isAddedDiff = diffNodeIds.added.has(node.id);
                 const ports = node.ports || DEFAULT_NODE_PORTS;
-                const fontClass =
-                  node.fontFamily === "mono"
-                    ? "font-mono"
-                    : node.fontFamily === "serif"
-                      ? "font-serif"
-                      : "font-sans";
+                const fontClass = node.fontFamily === "mono" ? "font-mono" : node.fontFamily === "serif" ? "font-serif" : "font-sans";
+                // Auto-adjust text size proportionally to box width & height
+                const autoTitlePx = Math.max(10, Math.min(24, Math.round(Math.min(node.width / 13, node.height / 5.5))));
+                const autoSubPx = Math.max(9, Math.min(14, Math.round(autoTitlePx * 0.78)));
 
                 return (
                   <div
@@ -1229,17 +1434,16 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                     onDrop={(e) => handleDropMediaOnNode(e, node.id)}
                     onPointerDown={(e) => {
                       e.stopPropagation();
+                      if (tool === "stamp") {
+                        setStampSourceNode(node);
+                        showToast(`Sampled "${node.label}" for Clone Stamp`);
+                        return;
+                      }
                       setSelectedNodeId(node.id);
                       setSelectedEdgeId(null);
                       if (isLocked || tool !== "select") return;
-                      dragRef.current = {
-                        kind: "node",
-                        id: node.id,
-                        startX: e.clientX,
-                        startY: e.clientY,
-                        origX: node.x,
-                        origY: node.y,
-                      };
+                      pushHistory();
+                      dragRef.current = { kind: "node", id: node.id, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y };
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
@@ -1256,22 +1460,18 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       mixBlendMode: node.blendMode || "normal",
                       transform: node.rotation ? `rotate(${node.rotation}deg)` : undefined,
                       borderRadius: node.shape === "circle" ? "9999px" : "12px",
-                      borderColor: isAddedDiff
-                        ? "#22c55e"
-                        : isSelected
-                          ? "#38bdf8"
-                          : node.borderColor || "#475569",
+                      borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : node.borderColor || "#475569",
                     }}
-                    className={`absolute p-3 border-2 shadow-xl flex flex-col justify-between ${fontClass} ${
+                    className={`absolute p-2.5 border-2 shadow-xl flex flex-col justify-between ${fontClass} ${
                       isLocked ? "cursor-not-allowed" : "cursor-move"
-                    } ${isSelected ? "ring-2 ring-sky-400/30" : ""}`}
+                    } ${isSelected ? "ring-4 ring-sky-400/40 shadow-sky-500/20" : ""}`}
                   >
                     {node.shape === "image" && node.imageUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={node.imageUrl} alt={node.label} className="w-full h-full object-cover rounded-lg pointer-events-none" />
                     ) : (
-                      <div>
-                        <div className="flex items-center justify-between text-[10px] uppercase font-bold tracking-wider opacity-80">
+                      <div className="overflow-hidden">
+                        <div className="flex items-center justify-between text-[9px] uppercase font-bold tracking-wider opacity-80 truncate">
                           <span>{node.assetCode || node.type}</span>
                           <span>{node.procurementStatus}</span>
                         </div>
@@ -1280,18 +1480,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                             autoFocus
                             value={node.label}
                             onPointerDown={(e) => e.stopPropagation()}
-                            onChange={(e) =>
-                              setNodes((prev) => prev.map((x) => (x.id === node.id ? { ...x, label: e.target.value } : x)))
-                            }
+                            onChange={(e) => setNodes((prev) => prev.map((x) => (x.id === node.id ? { ...x, label: e.target.value } : x)))}
                             onKeyDown={(e) => {
-                              // Typing ~4 words and pressing Enter starts the next box quickly
                               if (e.key === "Enter" && !e.shiftKey && node.label.trim().split(/\s+/).length >= 4) {
                                 e.preventDefault();
                                 setEditingNodeId(null);
-                                addNode(node.type === "dsp" ? "dsp" : "equipment", "rect", {
-                                  x: node.x + node.width + 130,
-                                  y: node.y + 48,
-                                });
+                                addNode(node.type === "dsp" ? "dsp" : "equipment", "rect", { x: node.x + node.width + 130, y: node.y + 48 });
                               }
                             }}
                             onBlur={() => setEditingNodeId(null)}
@@ -1299,20 +1493,21 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                             className="w-full bg-slate-950/60 border border-sky-400 rounded px-1.5 py-0.5 text-xs font-bold mt-1 focus:outline-none"
                           />
                         ) : (
-                          <div className="text-sm font-bold mt-1 leading-tight">{node.label}</div>
+                          <div style={{ fontSize: autoTitlePx }} className="font-bold mt-0.5 leading-tight break-words">
+                            {node.label}
+                          </div>
                         )}
-                        <div className="text-[11px] opacity-75 mt-0.5 truncate">{node.subtitle}</div>
+                        <div style={{ fontSize: autoSubPx }} className="opacity-75 mt-0.5 truncate">
+                          {node.subtitle}
+                        </div>
                       </div>
                     )}
 
-                    {/* Per-Box Corner Blinking Sticky Note + Side Media Rail + Quick Wire Icon */}
                     <BoxMediaAndNote
                       node={node}
                       activeAuthor={activeCrew.name}
                       hideInternalNotes={clientSnapshotMode}
-                      onUpdateNode={(patch) =>
-                        setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, ...patch } : n)))
-                      }
+                      onUpdateNode={(patch) => setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, ...patch } : n)))}
                       onQuickConnectClick={(e) => {
                         e.stopPropagation();
                         setQuickConnectNodeId(node.id);
@@ -1336,24 +1531,37 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       );
                     })}
 
-                    {/* Resize Handle */}
+                    {/* Prominent Resize Handles (Corner + Right + Bottom) */}
                     {isSelected && !isLocked && (
-                      <div
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          dragRef.current = {
-                            kind: "resize",
-                            id: node.id,
-                            startX: e.clientX,
-                            startY: e.clientY,
-                            origX: node.x,
-                            origY: node.y,
-                            origW: node.width,
-                            origH: node.height,
-                          };
-                        }}
-                        className="no-print absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-950 cursor-nwse-resize"
-                      />
+                      <>
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            pushHistory();
+                            dragRef.current = { kind: "resize", id: node.id, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, origW: node.width, origH: node.height };
+                          }}
+                          title="Drag to resize width & height"
+                          className="no-print absolute -right-2 -bottom-2 w-4 h-4 rounded-sm bg-sky-400 border-2 border-slate-950 cursor-nwse-resize z-30 shadow"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            pushHistory();
+                            dragRef.current = { kind: "resizeW", id: node.id, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, origW: node.width };
+                          }}
+                          title="Drag to resize width"
+                          className="no-print absolute -right-1.5 top-1/2 -translate-y-1/2 w-2.5 h-6 rounded-sm bg-sky-400 border border-slate-950 cursor-ew-resize z-30"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            pushHistory();
+                            dragRef.current = { kind: "resizeH", id: node.id, startX: e.clientX, startY: e.clientY, origX: node.x, origY: node.y, origH: node.height };
+                          }}
+                          title="Drag to resize height"
+                          className="no-print absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-6 h-2.5 rounded-sm bg-sky-400 border border-slate-950 cursor-ns-resize z-30"
+                        />
+                      </>
                     )}
                   </div>
                 );
@@ -1367,9 +1575,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   key={ann.id}
                   value={ann.text}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) =>
-                    setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))
-                  }
+                  onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))}
                   style={{ left: ann.x, top: ann.y, color: ann.color }}
                   className="absolute bg-transparent border border-transparent focus:border-slate-500 rounded px-1.5 py-0.5 text-xs font-semibold focus:outline-none"
                 />
@@ -1382,36 +1588,20 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   key={note.id}
                   onPointerDown={(e) => {
                     e.stopPropagation();
-                    dragRef.current = {
-                      kind: "note",
-                      id: note.id,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      origX: note.x,
-                      origY: note.y,
-                    };
+                    pushHistory();
+                    dragRef.current = { kind: "note", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y };
                   }}
                   style={{ left: note.x, top: note.y, backgroundColor: note.bgColor, color: note.textColor }}
                   className="no-print absolute w-44 rounded-lg p-2.5 shadow-2xl text-xs cursor-move group"
                 >
                   <div className="flex items-center justify-between font-bold text-[10px] opacity-85 mb-1">
                     <span>{note.author}:</span>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setNotes((prev) => prev.filter((n) => n.id !== note.id));
-                      }}
-                      className="opacity-0 group-hover:opacity-100"
-                    >
-                      ✕
-                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); pushHistory(); setNotes((prev) => prev.filter((n) => n.id !== note.id)); }} className="opacity-0 group-hover:opacity-100">✕</button>
                   </div>
                   <textarea
                     value={note.text}
                     onPointerDown={(e) => e.stopPropagation()}
-                    onChange={(e) =>
-                      setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, text: e.target.value } : n)))
-                    }
+                    onChange={(e) => setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, text: e.target.value } : n)))}
                     rows={2}
                     className="w-full bg-transparent resize-none focus:outline-none text-xs leading-snug"
                   />
@@ -1423,10 +1613,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <div className="print-only hidden fixed bottom-4 left-4 right-4 border-2 border-slate-800 bg-white text-slate-900 p-3 rounded-lg text-xs justify-between items-center">
             <div>
               <div className="font-bold text-sm">BuildGrid Studio — AviT Solutions</div>
-              <div>
-                Project: {params.projectId} • Visible Layers:{" "}
-                {layers.filter((l) => l.visible).map((l) => l.name).join(", ")}
-              </div>
+              <div>Project: {params.projectId} • Visible Layers: {layers.filter((l) => l.visible).map((l) => l.name).join(", ")}</div>
             </div>
             <div className="text-right">
               <div className="font-bold">Revision: {activeRevision}</div>
@@ -1435,7 +1622,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           </div>
         </div>
 
-        {/* Floating Draggable/Resizable Right Panel: Checkpoints, Snippets, Inspector & Crew Chat */}
+        {/* Floating Draggable/Resizable Right Panel */}
         {showRightPanel && proMode && (
           <FloatingPanel
             title="Studio Panels"
@@ -1449,33 +1636,16 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           >
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-3 border-b border-slate-700/60 text-[11px] font-semibold">
-                <button
-                  onClick={() => setRightTab("checkpoints")}
-                  className={`py-1.5 border-b-2 ${rightTab === "checkpoints" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}
-                >
-                  Checkpoints
-                </button>
-                <button
-                  onClick={() => setRightTab("snippets")}
-                  className={`py-1.5 border-b-2 ${rightTab === "snippets" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}
-                >
-                  Snippets
-                </button>
-                <button
-                  onClick={() => setRightTab("asset")}
-                  className={`py-1.5 border-b-2 ${rightTab === "asset" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}
-                >
-                  Inspector
-                </button>
+                <button onClick={() => setRightTab("checkpoints")} className={`py-1.5 border-b-2 ${rightTab === "checkpoints" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}>Checkpoints</button>
+                <button onClick={() => setRightTab("snippets")} className={`py-1.5 border-b-2 ${rightTab === "snippets" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}>Snippets</button>
+                <button onClick={() => setRightTab("asset")} className={`py-1.5 border-b-2 ${rightTab === "asset" ? "border-sky-400 text-sky-400" : "border-transparent opacity-60"}`}>Inspector</button>
               </div>
 
               {rightTab === "checkpoints" && (
                 <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="font-bold opacity-70 uppercase text-[10px]">Git-Style History</span>
-                    <button onClick={saveCheckpoint} className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-[11px] font-semibold text-white">
-                      Save 1hr Checkpoint
-                    </button>
+                    <button onClick={saveCheckpoint} className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 text-[11px] font-semibold text-white">Save 1hr Checkpoint</button>
                   </div>
                   <div className="space-y-2 max-h-60 overflow-y-auto">
                     {checkpoints.map((cp, idx) => (
@@ -1486,28 +1656,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         </div>
                         <div className="text-[11px] opacity-70">{cp.author} • {cp.summary}</div>
                         <div className="flex gap-1.5 pt-1">
-                          <button
-                            onClick={() => {
-                              setNodes(JSON.parse(JSON.stringify(cp.nodes)));
-                              setEdges(JSON.parse(JSON.stringify(cp.edges)));
-                              setNotes(JSON.parse(JSON.stringify(cp.notes)));
-                            }}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Restore
-                          </button>
-                          <button
-                            onClick={() => setCherryPickCp(cp)}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"
-                          >
-                            <Copy className="w-3 h-3" /> Steal
-                          </button>
-                          <button
-                            onClick={() => setDiffCheckpointId(diffCheckpointId === cp.id ? null : cp.id)}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"
-                          >
-                            <GitCompare className="w-3 h-3" /> Diff
-                          </button>
+                          <button onClick={() => { pushHistory(); setNodes(JSON.parse(JSON.stringify(cp.nodes))); setEdges(JSON.parse(JSON.stringify(cp.edges))); setNotes(JSON.parse(JSON.stringify(cp.notes))); }} className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"><RotateCcw className="w-3 h-3" /> Restore</button>
+                          <button onClick={() => setCherryPickCp(cp)} className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"><Copy className="w-3 h-3" /> Steal</button>
+                          <button onClick={() => setDiffCheckpointId(diffCheckpointId === cp.id ? null : cp.id)} className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 inline-flex items-center gap-1"><GitCompare className="w-3 h-3" /> Diff</button>
                         </div>
                       </div>
                     ))}
@@ -1524,17 +1675,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       onClick={() => {
                         if (!selectedNode) return;
                         const { id: _id, ...rest } = selectedNode;
-                        setSnippets((prev) => [
-                          {
-                            id: "snip-" + Date.now().toString(36),
-                            name: `${selectedNode.label} Snippet`,
-                            category: "Custom",
-                            description: "Saved from canvas",
-                            nodes: [{ ...rest, x: 0, y: 0 }],
-                            edges: [],
-                          },
-                          ...prev,
-                        ]);
+                        setSnippets((prev) => [{ id: "snip-" + Date.now().toString(36), name: `${selectedNode.label} Snippet`, category: "Custom", description: "Saved from canvas", nodes: [{ ...rest, x: 0, y: 0 }], edges: [] }, ...prev]);
                       }}
                       className="px-2 py-1 rounded bg-sky-600 disabled:opacity-40 text-white text-[10px] font-semibold inline-flex items-center gap-1"
                     >
@@ -1548,13 +1689,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         <div className="text-[11px] opacity-70">{snip.description}</div>
                         <button
                           onClick={() => {
+                            pushHistory();
                             const base = Date.now().toString(36);
-                            const created = snip.nodes.map((n, i) => ({
-                              ...JSON.parse(JSON.stringify(n)),
-                              id: `n-${base}-${i}`,
-                              x: 240 + n.x,
-                              y: 180 + n.y,
-                            }));
+                            const created = snip.nodes.map((n, i) => ({ ...JSON.parse(JSON.stringify(n)), id: `n-${base}-${i}`, x: 240 + n.x, y: 180 + n.y }));
                             setNodes((prev) => [...prev, ...created]);
                           }}
                           className="w-full py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 text-[11px] font-semibold"
@@ -1574,308 +1711,56 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       <div className="flex items-center justify-between">
                         <span className="font-bold opacity-70 uppercase text-[10px]">Block &amp; Transform</span>
                         <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => {
-                              const id = "n-" + Date.now().toString(36);
-                              setNodes((prev) => [...prev, { ...selectedNode, id, x: selectedNode.x + 28, y: selectedNode.y + 28 }]);
-                              setSelectedNodeId(id);
-                            }}
-                            title="Duplicate (Ctrl+D)"
-                            className="p-1 rounded hover:bg-slate-700/40 text-sky-400"
-                          >
-                            <CopyPlus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => {
-                              setNodes((prev) => prev.filter((n) => n.id !== selectedNode.id));
-                              setEdges((prev) => prev.filter((e) => e.from !== selectedNode.id && e.to !== selectedNode.id));
-                              setSelectedNodeId(null);
-                            }}
-                            className="p-1 rounded hover:bg-rose-500/20 text-rose-400"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          <button onClick={() => { pushHistory(); const id = "n-" + Date.now().toString(36); setNodes((prev) => [...prev, { ...selectedNode, id, x: selectedNode.x + 28, y: selectedNode.y + 28 }]); setSelectedNodeId(id); }} className="p-1 rounded hover:bg-slate-700/40 text-sky-400"><CopyPlus className="w-3.5 h-3.5" /></button>
+                          <button onClick={() => { pushHistory(); setNodes((prev) => prev.filter((n) => n.id !== selectedNode.id)); setEdges((prev) => prev.filter((e) => e.from !== selectedNode.id && e.to !== selectedNode.id)); setSelectedNodeId(null); }} className="p-1 rounded hover:bg-rose-500/20 text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
                         </div>
                       </div>
-
-                      <input
-                        value={selectedNode.label}
-                        onChange={(e) =>
-                          setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, label: e.target.value } : n)))
-                        }
-                        className="w-full px-2 py-1 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold"
-                      />
-
-                      {/* Emoji Quick Insert */}
+                      <input value={selectedNode.label} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, label: e.target.value } : n)))} className="w-full px-2 py-1 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold" />
                       <div className="flex items-center gap-1 flex-wrap">
                         {EMOJI_PALETTE.map((em) => (
-                          <button
-                            key={em}
-                            onClick={() =>
-                              setNodes((prev) =>
-                                prev.map((n) => (n.id === selectedNode.id ? { ...n, label: `${em} ${n.label}` } : n))
-                              )
-                            }
-                            className="px-1.5 py-0.5 rounded bg-slate-800/70 hover:bg-slate-700 text-xs"
-                          >
-                            {em}
-                          </button>
+                          <button key={em} onClick={() => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, label: `${em} ${n.label}` } : n)))} className="px-1.5 py-0.5 rounded bg-slate-800/70 hover:bg-slate-700 text-xs">{em}</button>
                         ))}
                       </div>
-
-                      {/* RGB Colors + Font + Rotation + Opacity */}
                       <div className="grid grid-cols-3 gap-1.5 text-[10px]">
-                        <label className="flex flex-col gap-0.5">
-                          <span>Fill RGB</span>
-                          <input
-                            type="color"
-                            value={selectedNode.color}
-                            onChange={(e) =>
-                              setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, color: e.target.value } : n)))
-                            }
-                            className="w-full h-6 rounded cursor-pointer"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-0.5">
-                          <span>Text RGB</span>
-                          <input
-                            type="color"
-                            value={selectedNode.textColor || "#f8fafc"}
-                            onChange={(e) =>
-                              setNodes((prev) =>
-                                prev.map((n) => (n.id === selectedNode.id ? { ...n, textColor: e.target.value } : n))
-                              )
-                            }
-                            className="w-full h-6 rounded cursor-pointer"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-0.5">
-                          <span>Font</span>
-                          <select
-                            value={selectedNode.fontFamily || "sans"}
-                            onChange={(e) =>
-                              setNodes((prev) =>
-                                prev.map((n) =>
-                                  n.id === selectedNode.id
-                                    ? { ...n, fontFamily: e.target.value as CanvasNode["fontFamily"] }
-                                    : n
-                                )
-                              )
-                            }
-                            className="px-1 py-1 rounded bg-slate-950/60 border border-slate-700"
-                          >
-                            <option value="sans">Sans</option>
-                            <option value="mono">Mono</option>
-                            <option value="serif">Serif</option>
-                          </select>
-                        </label>
+                        <label className="flex flex-col gap-0.5"><span>Fill RGB</span><input type="color" value={selectedNode.color} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, color: e.target.value } : n)))} className="w-full h-6 rounded cursor-pointer" /></label>
+                        <label className="flex flex-col gap-0.5"><span>Text RGB</span><input type="color" value={selectedNode.textColor || "#f8fafc"} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, textColor: e.target.value } : n)))} className="w-full h-6 rounded cursor-pointer" /></label>
+                        <label className="flex flex-col gap-0.5"><span>Font</span><select value={selectedNode.fontFamily || "sans"} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, fontFamily: e.target.value as CanvasNode["fontFamily"] } : n)))} className="px-1 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="sans">Sans</option><option value="mono">Mono</option><option value="serif">Serif</option></select></label>
                       </div>
-
                       <div className="grid grid-cols-2 gap-2 text-[10px]">
-                        <label className="flex flex-col gap-0.5">
-                          <span>Rotate ({selectedNode.rotation || 0}°)</span>
-                          <input
-                            type="range"
-                            min={-180}
-                            max={180}
-                            value={selectedNode.rotation || 0}
-                            onChange={(e) =>
-                              setNodes((prev) =>
-                                prev.map((n) => (n.id === selectedNode.id ? { ...n, rotation: Number(e.target.value) } : n))
-                              )
-                            }
-                            className="accent-sky-500"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-0.5">
-                          <span>Opacity ({Math.round((selectedNode.opacity ?? 1) * 100)}%)</span>
-                          <input
-                            type="range"
-                            min={0.2}
-                            max={1}
-                            step={0.05}
-                            value={selectedNode.opacity ?? 1}
-                            onChange={(e) =>
-                              setNodes((prev) =>
-                                prev.map((n) => (n.id === selectedNode.id ? { ...n, opacity: Number(e.target.value) } : n))
-                              )
-                            }
-                            className="accent-sky-500"
-                          />
-                        </label>
-                      </div>
-
-                      {/* Attach Video PIP or PDF */}
-                      <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-                        <label className="cursor-pointer py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-center font-semibold">
-                          + Attach Video
-                          <input
-                            type="file"
-                            accept="video/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              const url = URL.createObjectURL(f);
-                              const item: MediaAttachment = { id: "vid-" + Date.now(), kind: "video", name: f.name, url };
-                              setNodes((prev) =>
-                                prev.map((n) =>
-                                  n.id === selectedNode.id ? { ...n, mediaItems: [...(n.mediaItems || []), item] } : n
-                                )
-                              );
-                            }}
-                          />
-                        </label>
-                        <label className="cursor-pointer py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-center font-semibold">
-                          + Attach PDF
-                          <input
-                            type="file"
-                            accept="application/pdf,.pdf"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (!f) return;
-                              const url = URL.createObjectURL(f);
-                              const item: MediaAttachment = { id: "pdf-" + Date.now(), kind: "pdf", name: f.name, url };
-                              setNodes((prev) =>
-                                prev.map((n) =>
-                                  n.id === selectedNode.id ? { ...n, mediaItems: [...(n.mediaItems || []), item] } : n
-                                )
-                              );
-                            }}
-                          />
-                        </label>
+                        <label className="flex flex-col gap-0.5"><span>Rotate ({selectedNode.rotation || 0}°)</span><input type="range" min={-180} max={180} value={selectedNode.rotation || 0} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, rotation: Number(e.target.value) } : n)))} className="accent-sky-500" /></label>
+                        <label className="flex flex-col gap-0.5"><span>Opacity ({Math.round((selectedNode.opacity ?? 1) * 100)}%)</span><input type="range" min={0.2} max={1} step={0.05} value={selectedNode.opacity ?? 1} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, opacity: Number(e.target.value) } : n)))} className="accent-sky-500" /></label>
                       </div>
                     </>
                   ) : selectedEdge ? (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="font-bold opacity-70 uppercase text-[10px]">Wire &amp; Signal Tools</span>
-                        <button
-                          onClick={() => {
-                            setEdges((prev) => prev.filter((e) => e.id !== selectedEdge.id));
-                            setSelectedEdgeId(null);
-                          }}
-                          className="text-rose-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <button onClick={() => { pushHistory(); setEdges((prev) => prev.filter((e) => e.id !== selectedEdge.id)); setSelectedEdgeId(null); }} className="text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
-                      <input
-                        value={selectedEdge.label}
-                        onChange={(e) =>
-                          setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, label: e.target.value } : x)))
-                        }
-                        placeholder="Wire label..."
-                        className="w-full px-2 py-1.5 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold"
-                      />
+                      <input value={selectedEdge.label} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, label: e.target.value } : x)))} className="w-full px-2 py-1.5 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold" />
                       <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <label className="flex flex-col gap-0.5">
-                          <span className="opacity-70">Wire &amp; Text RGB</span>
-                          <input
-                            type="color"
-                            value={selectedEdge.color}
-                            onChange={(e) =>
-                              setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, color: e.target.value } : x)))
-                            }
-                            className="w-full h-7 rounded cursor-pointer"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-0.5">
-                          <span className="opacity-70">Label Side</span>
-                          <select
-                            value={selectedEdge.labelSide || "top"}
-                            onChange={(e) =>
-                              setEdges((prev) =>
-                                prev.map((x) =>
-                                  x.id === selectedEdge.id
-                                    ? { ...x, labelSide: e.target.value as CanvasEdge["labelSide"], labelOffsetX: 0, labelOffsetY: 0 }
-                                    : x
-                                )
-                              )
-                            }
-                            className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"
-                          >
-                            <option value="left">Left of Wire</option>
-                            <option value="right">Right of Wire</option>
-                            <option value="top">Top</option>
-                            <option value="bottom">Bottom</option>
-                          </select>
-                        </label>
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">Wire &amp; Text RGB</span><input type="color" value={selectedEdge.color} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, color: e.target.value } : x)))} className="w-full h-7 rounded cursor-pointer" /></label>
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">Wire Style</span><select value={selectedEdge.wireStyle || "orthogonal"} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, wireStyle: e.target.value as CanvasEdge["wireStyle"] } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="orthogonal">CAD Stepped</option><option value="straight">Straight</option><option value="curve">Smooth Curve</option><option value="arc">Semicircle / Arc</option><option value="zigzag">Zigzag</option><option value="coil">Guitar Cable Coil</option></select></label>
                       </div>
-
                       <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <label className="flex flex-col gap-0.5">
-                          <span className="opacity-70">Signal Type</span>
-                          <select
-                            value={selectedEdge.signalType || "video"}
-                            onChange={(e) =>
-                              setEdges((prev) =>
-                                prev.map((x) =>
-                                  x.id === selectedEdge.id
-                                    ? { ...x, signalType: e.target.value as CanvasEdge["signalType"] }
-                                    : x
-                                )
-                              )
-                            }
-                            className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"
-                          >
-                            <option value="audio">Audio</option>
-                            <option value="video">Video</option>
-                            <option value="dante">Dante / AES67</option>
-                            <option value="network">Network / VLAN</option>
-                            <option value="speaker">Speaker Line</option>
-                            <option value="control">Control (DALI/DMX)</option>
-                          </select>
-                        </label>
-                        <label className="flex flex-col gap-0.5">
-                          <span className="opacity-70">Resolution</span>
-                          <select
-                            value={selectedEdge.resolution || ""}
-                            onChange={(e) =>
-                              setEdges((prev) =>
-                                prev.map((x) =>
-                                  x.id === selectedEdge.id
-                                    ? { ...x, resolution: (e.target.value || undefined) as CanvasEdge["resolution"] }
-                                    : x
-                                )
-                              )
-                            }
-                            className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"
-                          >
-                            <option value="">N/A</option>
-                            <option value="480p">480p</option>
-                            <option value="720p">720p</option>
-                            <option value="1080p">1080p</option>
-                            <option value="4K">4K UHD</option>
-                          </select>
-                        </label>
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">Label Side</span><select value={selectedEdge.labelSide || "top"} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, labelSide: e.target.value as CanvasEdge["labelSide"], labelOffsetX: 0, labelOffsetY: 0 } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">Resolution</span><select value={selectedEdge.resolution || ""} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, resolution: (e.target.value || undefined) as CanvasEdge["resolution"] } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="">N/A</option><option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4K">4K</option></select></label>
                       </div>
-                      <div className="text-[10px] opacity-60">Tip: Drag the text label directly on the canvas to place it anywhere.</div>
                     </div>
                   ) : (
-                    <div className="opacity-60">Select any box or wire to edit properties, colors, media, or signal resolution.</div>
+                    <div className="opacity-60">Select any box or wire to resize, edit colors, attach media, or change wire coil/arc style.</div>
                   )}
                 </div>
               )}
 
-              {/* Crew Chat & Daily Updates */}
+              {/* Crew Chat */}
               {!clientSnapshotMode && (
                 <div className="border-t border-slate-700/60 pt-2.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold uppercase opacity-70 inline-flex items-center gap-1">
-                      <MessageSquare className="w-3 h-3 text-emerald-400" /> Crew Chat
-                    </span>
+                    <span className="text-[10px] font-bold uppercase opacity-70 inline-flex items-center gap-1"><MessageSquare className="w-3 h-3 text-emerald-400" /> Crew Chat</span>
                     <div className="flex gap-1">
                       {AUTHOR_COLOR_PRESETS.map((preset) => (
-                        <button
-                          key={preset.name}
-                          onClick={() => setActiveColorPreset(preset)}
-                          style={{ backgroundColor: preset.bg }}
-                          className={`w-3 h-3 rounded-full border ${
-                            activeColorPreset.name === preset.name ? "border-white scale-110" : "border-slate-700"
-                          }`}
-                        />
+                        <button key={preset.name} onClick={() => setActiveColorPreset(preset)} style={{ backgroundColor: preset.bg }} className={`w-3 h-3 rounded-full border ${activeColorPreset.name === preset.name ? "border-white scale-110" : "border-slate-700"}`} />
                       ))}
                     </div>
                   </div>
@@ -1888,15 +1773,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                     ))}
                   </div>
                   <form onSubmit={postUpdate} className="flex gap-1">
-                    <input
-                      value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
-                      placeholder="Crew update..."
-                      className="flex-1 px-2 py-1 rounded bg-slate-950/60 border border-slate-700 text-[11px]"
-                    />
-                    <button type="submit" className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold">
-                      Send
-                    </button>
+                    <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Crew update..." className="flex-1 px-2 py-1 rounded bg-slate-950/60 border border-slate-700 text-[11px]" />
+                    <button type="submit" className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold">Send</button>
                   </form>
                 </div>
               )}
@@ -1905,47 +1783,30 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         )}
       </div>
 
-      {/* Quick-Connect Wire Pop-up from Box Corner */}
+      {/* Quick-Connect Wire Pop-up */}
       {quickConnectNodeId && (
         <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
           <form onSubmit={createQuickConnection} className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 p-4 space-y-3 text-xs shadow-2xl">
             <div className="font-bold text-sm">Connect Wire From Box</div>
-            <div className="space-y-1">
-              <label className="text-slate-400">Target Box</label>
-              <select value={qcTargetId} onChange={(e) => setQcTargetId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
-                {nodes.filter((n) => n.id !== quickConnectNodeId).map((n) => (
-                  <option key={n.id} value={n.id}>{n.label}</option>
-                ))}
-              </select>
-            </div>
+            <select value={qcTargetId} onChange={(e) => setQcTargetId(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
+              {nodes.filter((n) => n.id !== quickConnectNodeId).map((n) => (<option key={n.id} value={n.id}>{n.label}</option>))}
+            </select>
             <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <label className="text-slate-400">Connection Type</label>
-                <select value={qcSignal} onChange={(e) => setQcSignal(e.target.value as NonNullable<CanvasEdge["signalType"]>)} className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
-                  <option value="video">Video Line</option>
-                  <option value="audio">Audio Line</option>
-                  <option value="network">Network Line</option>
-                  <option value="speaker">Speaker Line</option>
-                  <option value="dante">Dante / AES67</option>
-                  <option value="control">Control</option>
-                </select>
-              </div>
+              <select value={qcSignal} onChange={(e) => setQcSignal(e.target.value as NonNullable<CanvasEdge["signalType"]>)} className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
+                <option value="video">Video Line</option>
+                <option value="audio">Audio Line</option>
+                <option value="network">Network Line</option>
+                <option value="speaker">Speaker Line</option>
+                <option value="dante">Dante / AES67</option>
+                <option value="control">Control</option>
+              </select>
               {qcSignal === "video" && (
-                <div className="space-y-1">
-                  <label className="text-slate-400">Resolution</label>
-                  <select value={qcResolution} onChange={(e) => setQcResolution(e.target.value as NonNullable<CanvasEdge["resolution"]>)} className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
-                    <option value="480p">480p</option>
-                    <option value="720p">720p</option>
-                    <option value="1080p">1080p</option>
-                    <option value="4K">4K</option>
-                  </select>
-                </div>
+                <select value={qcResolution} onChange={(e) => setQcResolution(e.target.value as NonNullable<CanvasEdge["resolution"]>)} className="w-full px-2 py-1.5 rounded-lg bg-slate-950 border border-slate-700">
+                  <option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4K">4K</option>
+                </select>
               )}
             </div>
-            <div className="space-y-1">
-              <label className="text-slate-400">Wire Name / Label</label>
-              <input value={qcLabel} onChange={(e) => setQcLabel(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700" />
-            </div>
+            <input value={qcLabel} onChange={(e) => setQcLabel(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700" />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setQuickConnectNodeId(null)} className="px-3 py-1.5 rounded-lg bg-slate-800">Cancel</button>
               <button type="submit" className="px-4 py-1.5 rounded-lg bg-sky-600 text-white font-semibold">Connect</button>
@@ -1958,28 +1819,15 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       <AiDspImporterModal
         open={showImporter}
         onClose={() => setShowImporter(false)}
-        onImportApproved={(newNodes, newEdges) => {
+        onImportApproved={(newNodes, newEdges, underlay) => {
+          pushHistory();
           setNodes((prev) => [...prev, ...newNodes]);
           setEdges((prev) => [...prev, ...newEdges]);
+          if (underlay) setFloorPlan(underlay);
         }}
       />
-      <FloorPlanModal
-        open={showFloorPlanModal}
-        floorPlan={floorPlan}
-        onClose={() => setShowFloorPlanModal(false)}
-        onSetFloorPlan={setFloorPlan}
-        onStartCalibration={() => { setCalibrating(true); setCalibPoints([]); }}
-      />
-      <CheckpointDiffModal
-        checkpoint={cherryPickCp}
-        currentNodes={nodes}
-        currentEdges={edges}
-        currentNotes={notes}
-        onClose={() => setCherryPickCp(null)}
-        onStealNode={(node) => setNodes((prev) => [...prev, { ...node, id: "n-steal-" + Date.now().toString(36), x: node.x + 30, y: node.y + 30 }])}
-        onStealEdge={(edge) => setEdges((prev) => [...prev, { ...edge, id: "e-steal-" + Date.now().toString(36) }])}
-        onStealNote={(note) => setNotes((prev) => [...prev, { ...note, id: "sn-steal-" + Date.now().toString(36), x: note.x + 25, y: note.y + 25 }])}
-      />
+      <FloorPlanModal open={showFloorPlanModal} floorPlan={floorPlan} onClose={() => setShowFloorPlanModal(false)} onSetFloorPlan={setFloorPlan} onStartCalibration={() => { setCalibrating(true); setCalibPoints([]); }} />
+      <CheckpointDiffModal checkpoint={cherryPickCp} currentNodes={nodes} currentEdges={edges} currentNotes={notes} onClose={() => setCherryPickCp(null)} onStealNode={(node) => { pushHistory(); setNodes((prev) => [...prev, { ...node, id: "n-steal-" + Date.now().toString(36), x: node.x + 30, y: node.y + 30 }]); }} onStealEdge={(edge) => { pushHistory(); setEdges((prev) => [...prev, { ...edge, id: "e-steal-" + Date.now().toString(36) }]); }} onStealNote={(note) => { pushHistory(); setNotes((prev) => [...prev, { ...note, id: "sn-steal-" + Date.now().toString(36), x: note.x + 25, y: note.y + 25 }]); }} />
       <VideoExportModal open={showVideoExport} onClose={() => setShowVideoExport(false)} />
       <HelpLessonsModal open={showHelpModal} onClose={() => setShowHelpModal(false)} />
     </div>

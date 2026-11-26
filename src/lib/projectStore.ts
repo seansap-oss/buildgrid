@@ -16,14 +16,31 @@ import {
   type TeamUpdate,
   type FloorPlanState,
   type SnippetTemplate,
+  type PenPathItem,
 } from "@/data/museumPilot";
 
 export type ProjectTemplateId =
+  | "av-basic"
+  | "av-level-1"
+  | "av-level-2"
+  | "av-level-3"
+  | "control-system"
   | "construction"
   | "av-smart"
   | "project-mgmt"
   | "procurement"
-  | "blank";
+  | "blank"
+  | string;
+
+export interface CustomTemplateItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  disciplines: string[];
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  layers: LayerItem[];
+}
 
 export interface ProjectSummary {
   id: string;
@@ -44,6 +61,7 @@ export interface StoredWorkspace {
   layers: LayerItem[];
   nodes: CanvasNode[];
   edges: CanvasEdge[];
+  penPaths?: PenPathItem[];
   notes: StickyNote[];
   annotations: TextAnnotation[];
   checkpoints: Checkpoint[];
@@ -60,6 +78,36 @@ export const PROJECT_TEMPLATES: Array<{
   disciplines: string[];
 }> = [
   {
+    id: "av-basic",
+    title: "AV Basic (Source → Display + Audio)",
+    subtitle: "HDMI/Video source, Display/Projector, 2x Speakers & basic wiring",
+    disciplines: ["Video", "Audio"],
+  },
+  {
+    id: "av-level-1",
+    title: "AV Level 1 (Conference / Classroom)",
+    subtitle: "BYOD Switcher, Ceiling Mic, DSP Mixer, Amplifier & Display",
+    disciplines: ["AV", "Audio", "Video", "IT"],
+  },
+  {
+    id: "av-level-2",
+    title: "AV Level 2 (Auditorium / Stage + Dante)",
+    subtitle: "XR18/Q-SYS DSP, Dante Stagebox, Wireless Mics, Line Array & LED Wall",
+    disciplines: ["AV", "Dante", "Audio", "Video"],
+  },
+  {
+    id: "av-level-3",
+    title: "AV Level 3 (Multi-Room Matrix + Control + Auto String)",
+    subtitle: "AV-over-IP Matrix, PoE+ Core, Touch Panel Control & Auto-String Macro",
+    disciplines: ["AV", "Dante", "IT", "Control"],
+  },
+  {
+    id: "control-system",
+    title: "Control System & Automation",
+    subtitle: "Central Processor, Touch Panel, RS-232/IP Strings, DALI-2 & Relay Triggers",
+    disciplines: ["Control", "Lighting", "IT"],
+  },
+  {
     id: "construction",
     title: "Construction & Architecture",
     subtitle: "Civil, Electrical, IT, Plumbing, HVAC & Golden Ratio Floor Plan",
@@ -67,7 +115,7 @@ export const PROJECT_TEMPLATES: Array<{
   },
   {
     id: "av-smart",
-    title: "AV & Smart Building",
+    title: "AV & Smart Building (Museum Pilot)",
     subtitle: "DSP, Dante/AES67, AV-over-IP Matrix, Video PIP & DALI Lighting",
     disciplines: ["AV", "Video", "Audio", "Dante", "Lighting"],
   },
@@ -118,6 +166,26 @@ const SEED_PROJECTS: ProjectSummary[] = [
 
 const STORAGE_PREFIX = "buildgrid_studio_v02_";
 const PROJECTS_INDEX_KEY = "buildgrid_projects_index_v03";
+const CUSTOM_TEMPLATES_KEY = "buildgrid_custom_templates_v04";
+
+export function listCustomTemplates(): CustomTemplateItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_TEMPLATES_KEY);
+    return raw ? (JSON.parse(raw) as CustomTemplateItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomTemplate(tmpl: Omit<CustomTemplateItem, "id">): CustomTemplateItem {
+  const item: CustomTemplateItem = { ...tmpl, id: "custom-" + Date.now().toString(36) };
+  if (typeof window !== "undefined") {
+    const prev = listCustomTemplates();
+    window.localStorage.setItem(CUSTOM_TEMPLATES_KEY, JSON.stringify([item, ...prev]));
+  }
+  return item;
+}
 
 export function getDefaultWorkspace(projectId: string): StoredWorkspace {
   return {
@@ -125,6 +193,7 @@ export function getDefaultWorkspace(projectId: string): StoredWorkspace {
     layers: INITIAL_LAYERS,
     nodes: INITIAL_NODES,
     edges: INITIAL_EDGES,
+    penPaths: [],
     notes: INITIAL_NOTES,
     annotations: [],
     checkpoints: INITIAL_CHECKPOINTS,
@@ -225,14 +294,66 @@ export function createProjectFromTemplate(input: {
         ports: DEFAULT_NODE_PORTS,
       },
     ];
+  } else if (input.template === "av-basic") {
+    nodes = [
+      { ...INITIAL_NODES[0], id: "avb-src", label: "HDMI / Media Source", subtitle: "Laptop / Player", layerId: "layer-av-video", x: 140, y: 150, width: 190, height: 95, color: "#1e293b", borderColor: "#22d3ee" },
+      { ...INITIAL_NODES[1], id: "avb-disp", label: "4K Display / Projector", subtitle: "Main Screen", layerId: "layer-av-video", x: 460, y: 120, width: 205, height: 95, color: "#0f172a", borderColor: "#22d3ee" },
+      { ...INITIAL_NODES[2], id: "avb-spk", label: "Stereo Speakers (L/R)", subtitle: "Audio Out", layerId: "layer-av-audio", x: 460, y: 270, width: 205, height: 95, color: "#064e3b", borderColor: "#34d399" },
+    ];
+    edges = [
+      { id: "e-avb1", from: "avb-src", to: "avb-disp", layerId: "layer-av-video", label: "HDMI 4K", color: "#22d3ee", signalType: "video", resolution: "4K" },
+      { id: "e-avb2", from: "avb-src", to: "avb-spk", layerId: "layer-av-audio", label: "Audio L/R", color: "#34d399", signalType: "audio" },
+    ];
+  } else if (input.template === "av-level-1" || input.template === "av-level-2" || input.template === "av-level-3") {
+    nodes = INITIAL_NODES;
+    edges = INITIAL_EDGES;
+    if (input.template === "av-level-3") {
+      nodes = [
+        ...INITIAL_NODES,
+        {
+          ...INITIAL_NODES[0],
+          id: "av3-ctrl",
+          label: "Control Processor + Auto String",
+          subtitle: "RS-232 / IP Macros",
+          layerId: "layer-lighting",
+          x: 130,
+          y: 330,
+          width: 215,
+          height: 100,
+          color: "#312e81",
+          borderColor: "#818cf8",
+        },
+      ];
+      edges = [
+        ...INITIAL_EDGES,
+        { id: "e-av3-ctrl", from: "av3-ctrl", to: "n-matrix", layerId: "layer-it", label: "Auto String Macro", color: "#818cf8", signalType: "control" },
+      ];
+    }
+  } else if (input.template === "control-system") {
+    nodes = [
+      { ...INITIAL_NODES[0], id: "cs-proc", label: "Central Control Processor", subtitle: "IP / RS-232 / Relay", layerId: "layer-it", x: 150, y: 160, width: 220, height: 105, color: "#1e1b4b", borderColor: "#818cf8" },
+      { ...INITIAL_NODES[3], id: "cs-tp", label: "10\" Wall Touch Panel", subtitle: "PoE Control UI", layerId: "layer-it", x: 490, y: 120, width: 205, height: 95, color: "#172554", borderColor: "#38bdf8" },
+      { ...INITIAL_NODES[3], id: "cs-dali", label: "DALI-2 Lighting + Relay", subtitle: "Scene Triggers", layerId: "layer-lighting", x: 490, y: 270, width: 205, height: 95, color: "#422006", borderColor: "#facc15" },
+    ];
+    edges = [
+      { id: "e-cs1", from: "cs-tp", to: "cs-proc", layerId: "layer-it", label: "PoE Control", color: "#38bdf8", signalType: "network" },
+      { id: "e-cs2", from: "cs-proc", to: "cs-dali", layerId: "layer-lighting", label: "RS-232 String", color: "#facc15", signalType: "control" },
+    ];
   } else if (input.template === "av-smart") {
     nodes = INITIAL_NODES;
     edges = INITIAL_EDGES;
   } else if (input.template === "blank") {
     layers = [{ id: "layer-av", name: "Layer 1", discipline: "Design", color: "#38bdf8", visible: true, locked: false }];
   } else {
-    nodes = INITIAL_NODES.slice(0, 2);
-    edges = INITIAL_EDGES.slice(0, 1);
+    const customMatch = listCustomTemplates().find((c) => c.id === input.template);
+    if (customMatch) {
+      nodes = JSON.parse(JSON.stringify(customMatch.nodes));
+      edges = JSON.parse(JSON.stringify(customMatch.edges));
+      layers = JSON.parse(JSON.stringify(customMatch.layers));
+    } else {
+      nodes = INITIAL_NODES.slice(0, 2);
+      edges = INITIAL_EDGES.slice(0, 1);
+    }
   }
 
   const workspace: StoredWorkspace = {
