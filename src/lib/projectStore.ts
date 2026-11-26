@@ -20,6 +20,7 @@ import {
   type CanvasFrame,
   type ActivityLogItem,
   type CanvasStamp,
+  type CanvasPin,
 } from "@/data/museumPilot";
 
 export type ProjectTemplateId =
@@ -67,6 +68,7 @@ export interface StoredWorkspace {
   penPaths?: PenPathItem[];
   frames?: CanvasFrame[];
   stamps?: CanvasStamp[];
+  pins?: CanvasPin[];
   activityLog?: ActivityLogItem[];
   notes: StickyNote[];
   annotations: TextAnnotation[];

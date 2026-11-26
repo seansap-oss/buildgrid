@@ -59,6 +59,8 @@ import {
   LayoutGrid,
   BarChart3,
   RotateCw,
+  Pin,
+  Maximize2,
 } from "lucide-react";
 import {
   AUTHOR_COLOR_PRESETS,
@@ -68,6 +70,7 @@ import {
   type CanvasEdge,
   type CanvasFrame,
   type CanvasNode,
+  type CanvasPin,
   type CanvasStamp,
   type Checkpoint,
   type CrewMember,
@@ -108,6 +111,7 @@ type ToolMode =
   | "wire"
   | "stamp"
   | "note"
+  | "pin"
   | "dsp"
   | "text"
   | "pan";
@@ -121,7 +125,19 @@ interface HistorySnapshot {
 }
 
 interface DragState {
-  kind: "node" | "note" | "text" | "resize" | "resizeW" | "resizeH" | "pan" | "edgeLabel";
+  kind:
+    | "node"
+    | "note"
+    | "pin"
+    | "text"
+    | "resize"
+    | "resizeW"
+    | "resizeH"
+    | "resizeNote"
+    | "resizeNoteW"
+    | "resizeNoteH"
+    | "pan"
+    | "edgeLabel";
   id?: string;
   startX: number;
   startY: number;
@@ -142,6 +158,22 @@ interface PendingWire {
 }
 
 const EMOJI_PALETTE = ["🎤", "🔊", "🎥", "💡", "🔌", "📡", "✅", "⚠️", "🔥"];
+
+function PushPinGraphic({ color = "#ef4444" }: { color?: string }) {
+  return (
+    <svg width="22" height="26" viewBox="0 0 24 28" fill="none" className="drop-shadow-md">
+      {/* Metal needle */}
+      <path d="M12 16L12 27" stroke="#cbd5e1" strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="12" cy="27" r="1.4" fill="#64748b" />
+      {/* Plastic collar & dome head */}
+      <ellipse cx="12" cy="14" rx="7.5" ry="3.2" fill={color} stroke="#0f172a" strokeWidth="1" />
+      <rect x="8.5" y="6.5" width="7" height="7" rx="2" fill={color} stroke="#0f172a" strokeWidth="1" />
+      <ellipse cx="12" cy="6" rx="6.5" ry="3" fill={color} stroke="#0f172a" strokeWidth="1" />
+      {/* Plastic shine */}
+      <ellipse cx="10.2" cy="5.2" rx="2.2" ry="0.9" fill="#ffffff" fillOpacity="0.6" />
+    </svg>
+  );
+}
 
 function getPortCoords(node: CanvasNode, port?: NodePort, fallbackSide: "left" | "right" = "right") {
   const ports = node.ports || DEFAULT_NODE_PORTS;
@@ -314,6 +346,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
   const [showFigJamPanel, setShowFigJamPanel] = useState(false);
   const [stamps, setStamps] = useState<CanvasStamp[]>([]);
+  const [pins, setPins] = useState<CanvasPin[]>([]);
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [fullScreenNoteId, setFullScreenNoteId] = useState<string | null>(null);
   const [activeStampEmoji, setActiveStampEmoji] = useState<string | null>(null);
   const [cursorChat, setCursorChat] = useState<{ x: number; y: number; text: string } | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
@@ -454,6 +489,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setPenPaths(stored.penPaths || []);
     setFrames(stored.frames || []);
     setStamps(stored.stamps || []);
+    setPins(stored.pins || []);
     if (stored.activityLog?.length) setActivityLog(stored.activityLog);
     setNotes(stored.notes);
     setAnnotations(stored.annotations);
@@ -474,6 +510,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       penPaths,
       frames,
       stamps,
+      pins,
       activityLog,
       notes,
       annotations,
@@ -483,7 +520,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       snippets,
       updatedAt: new Date().toISOString(),
     });
-  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, stamps, activityLog, notes, annotations, checkpoints, updates, floorPlan, snippets]);
+  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, stamps, pins, activityLog, notes, annotations, checkpoints, updates, floorPlan, snippets]);
 
   // Workshop Timer Countdown
   useEffect(() => {
@@ -987,6 +1024,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     if (tool === "polygon") return addNode("zone", "polygon", pos);
     if (tool === "wall") return addNode("zone", "wall", pos);
     if (tool === "note") return addStickyNote(pos);
+    if (tool === "pin") {
+      setPins((prev) => [
+        ...prev,
+        { id: "pin-" + Date.now().toString(36), x: Math.round(pos.x), y: Math.round(pos.y), color: activeColorPreset.bg, label: "Pinned" },
+      ]);
+      setTool("select");
+      return;
+    }
     if (tool === "text") {
       pushHistory();
       const id = "txt-" + Date.now().toString(36);
@@ -1006,6 +1051,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     setSelectedTextId(null);
+    setSelectedNoteId(null);
     setEditingNodeId(null);
   }
 
@@ -1043,6 +1089,18 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       setNodes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, height: Math.max(24, drag.origH! + dy) } : n)));
     } else if (drag.kind === "note" && drag.id) {
       setNotes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : n)));
+    } else if (drag.kind === "pin" && drag.id) {
+      setPins((prev) => prev.map((p) => (p.id === drag.id ? { ...p, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : p)));
+    } else if (drag.kind === "resizeNote" && drag.id && drag.origW && drag.origH) {
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === drag.id ? { ...n, width: Math.max(140, drag.origW! + dx), height: Math.max(84, drag.origH! + dy) } : n
+        )
+      );
+    } else if (drag.kind === "resizeNoteW" && drag.id && drag.origW) {
+      setNotes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, width: Math.max(140, drag.origW! + dx) } : n)));
+    } else if (drag.kind === "resizeNoteH" && drag.id && drag.origH) {
+      setNotes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, height: Math.max(84, drag.origH! + dy) } : n)));
     } else if (drag.kind === "text" && drag.id) {
       setAnnotations((prev) => prev.map((a) => (a.id === drag.id ? { ...a, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : a)));
     } else if (drag.kind === "edgeLabel" && drag.id) {
@@ -1512,6 +1570,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   { id: "stamp", label: "Clone Stamp", icon: Stamp, color: "text-orange-400" },
                   { id: "dsp", label: "DSP Block", icon: Cpu, color: "text-blue-400" },
                   { id: "note", label: "Sticky Note", icon: StickyIcon, color: "text-amber-400" },
+                  { id: "pin", label: "Drawing Pin", icon: Pin, color: "text-rose-400" },
                   { id: "text", label: "Text", icon: Type, color: "text-emerald-300" },
                   { id: "pan", label: "Pan (Space)", icon: Hand, color: "text-slate-300" },
                 ] as const
@@ -2086,32 +2145,168 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 </div>
               ))}
 
-            {/* Floating Canvas Sticky Notes */}
-            {!clientSnapshotMode &&
-              notes.map((note) => (
-                <div
-                  key={note.id}
-                  onPointerDown={(e) => {
+            {/* Standalone Notice-Board Drawing Pins */}
+            {pins.map((pin) => (
+              <div
+                key={pin.id}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  dragRef.current = { kind: "pin", id: pin.id, startX: e.clientX, startY: e.clientY, origX: pin.x, origY: pin.y };
+                }}
+                style={{ left: pin.x - 11, top: pin.y - 24 }}
+                className="no-print absolute z-30 cursor-move group flex flex-col items-center"
+                title="Drawing Pin — Drag anywhere"
+              >
+                <PushPinGraphic color={pin.color} />
+                <button
+                  onClick={(e) => {
                     e.stopPropagation();
-                    pushHistory();
-                    dragRef.current = { kind: "note", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y };
+                    setPins((prev) => prev.filter((p) => p.id !== pin.id));
                   }}
-                  style={{ left: note.x, top: note.y, backgroundColor: note.bgColor, color: note.textColor }}
-                  className="no-print absolute w-44 rounded-lg p-2.5 shadow-2xl text-xs cursor-move group"
+                  className="opacity-0 group-hover:opacity-100 -mt-1 px-1 rounded bg-slate-900/90 text-[9px] text-rose-400"
                 >
-                  <div className="flex items-center justify-between font-bold text-[10px] opacity-85 mb-1">
-                    <span>{note.author}:</span>
-                    <button onClick={(e) => { e.stopPropagation(); pushHistory(); setNotes((prev) => prev.filter((n) => n.id !== note.id)); }} className="opacity-0 group-hover:opacity-100">✕</button>
+                  ✕
+                </button>
+              </div>
+            ))}
+
+            {/* Pinned, Minimizable, Resizable (Portrait/Landscape) Story Sticky Notes */}
+            {!clientSnapshotMode &&
+              notes.map((note) => {
+                const nw = note.width || 190;
+                const nh = note.height || 112;
+                const isNoteSelected = selectedNoteId === note.id;
+
+                if (note.minimized) {
+                  return (
+                    <div
+                      key={note.id}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        setSelectedNoteId(note.id);
+                        dragRef.current = { kind: "note", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y };
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, minimized: false } : n)));
+                      }}
+                      style={{ left: note.x, top: note.y }}
+                      title={`Pinned note by ${note.author} — Click to expand`}
+                      className="no-print absolute z-30 flex items-center gap-1 cursor-pointer group"
+                    >
+                      <PushPinGraphic color={note.pinColor || note.bgColor} />
+                      <span
+                        style={{ backgroundColor: note.bgColor, color: note.textColor }}
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold shadow-lg border border-slate-900/40"
+                      >
+                        {note.author.split(" ")[0]}
+                      </span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={note.id}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setSelectedNoteId(note.id);
+                      pushHistory();
+                      dragRef.current = { kind: "note", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y };
+                    }}
+                    style={{ left: note.x, top: note.y, width: nw, height: nh, backgroundColor: note.bgColor, color: note.textColor }}
+                    className={`no-print absolute rounded-lg p-2.5 pt-3.5 shadow-2xl text-xs cursor-move group flex flex-col ${
+                      isNoteSelected ? "ring-2 ring-sky-400" : ""
+                    }`}
+                  >
+                    {/* Old-School Notice Board Pushpin (Click to Minimize/Pin) */}
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, minimized: true } : n)));
+                      }}
+                      title="Click Drawing Pin to minimize note to pin"
+                      className="absolute -top-4 left-1/2 -translate-x-1/2 hover:scale-110 transition-transform z-20"
+                    >
+                      <PushPinGraphic color={note.pinColor || "#ef4444"} />
+                    </button>
+
+                    <div className="flex items-center justify-between font-bold text-[10px] opacity-85 mb-1 shrink-0">
+                      <span className="truncate">{note.author}:</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFullScreenNoteId(note.id);
+                          }}
+                          title="Open Full-Screen Story Editor"
+                          className="opacity-70 hover:opacity-100"
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                        </button>
+                        <button
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, minimized: true } : n)));
+                          }}
+                          title="Minimize to Pin"
+                          className="opacity-70 hover:opacity-100"
+                        >
+                          −
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            pushHistory();
+                            setNotes((prev) => prev.filter((n) => n.id !== note.id));
+                          }}
+                          className="opacity-0 group-hover:opacity-100"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    <textarea
+                      value={note.text}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onChange={(e) => setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, text: e.target.value } : n)))}
+                      className="w-full flex-1 bg-transparent resize-none focus:outline-none text-xs leading-snug overflow-y-auto"
+                    />
+
+                    {/* Resize Handles (Portrait / Landscape / Custom Size) */}
+                    {isNoteSelected && (
+                      <>
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragRef.current = { kind: "resizeNote", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y, origW: nw, origH: nh };
+                          }}
+                          title="Resize sticky note (portrait or landscape)"
+                          className="absolute -right-1.5 -bottom-1.5 w-3.5 h-3.5 rounded-sm bg-sky-400 border border-slate-950 cursor-nwse-resize z-30"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragRef.current = { kind: "resizeNoteW", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y, origW: nw };
+                          }}
+                          className="absolute -right-1 top-1/2 -translate-y-1/2 w-2 h-5 rounded-sm bg-sky-400 border border-slate-950 cursor-ew-resize z-30"
+                        />
+                        <div
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            dragRef.current = { kind: "resizeNoteH", id: note.id, startX: e.clientX, startY: e.clientY, origX: note.x, origY: note.y, origH: nh };
+                          }}
+                          className="absolute left-1/2 -bottom-1 -translate-x-1/2 w-5 h-2 rounded-sm bg-sky-400 border border-slate-950 cursor-ns-resize z-30"
+                        />
+                      </>
+                    )}
                   </div>
-                  <textarea
-                    value={note.text}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onChange={(e) => setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, text: e.target.value } : n)))}
-                    rows={2}
-                    className="w-full bg-transparent resize-none focus:outline-none text-xs leading-snug"
-                  />
-                </div>
-              ))}
+                );
+              })}
           </div>
 
           {/* Miro Presentation Mode Slide Navigator */}
@@ -2790,6 +2985,52 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           logActivity("Miro", "Generated Mermaid.js Flow", `${newNodes.length} shapes, ${newEdges.length} connectors`);
         }}
       />
+
+      {/* Full-Screen Sticky Note Story Editor */}
+      {fullScreenNoteId && notes.find((n) => n.id === fullScreenNoteId) && (
+        (() => {
+          const note = notes.find((n) => n.id === fullScreenNoteId)!;
+          return (
+            <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-6">
+              <div
+                style={{ backgroundColor: note.bgColor, color: note.textColor }}
+                className="w-full max-w-3xl h-[80vh] rounded-2xl p-6 shadow-2xl flex flex-col gap-3 relative"
+              >
+                <div className="absolute -top-5 left-1/2 -translate-x-1/2">
+                  <PushPinGraphic color={note.pinColor || "#ef4444"} />
+                </div>
+                <div className="flex items-center justify-between border-b border-black/15 pb-2">
+                  <div className="font-bold text-sm">{note.author} — Full-Screen Story Note</div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => {
+                        setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, minimized: true } : n)));
+                        setFullScreenNoteId(null);
+                      }}
+                      className="px-3 py-1 rounded-lg bg-black/20 hover:bg-black/30 text-xs font-semibold"
+                    >
+                      Minimize to Pin
+                    </button>
+                    <button
+                      onClick={() => setFullScreenNoteId(null)}
+                      className="px-3 py-1 rounded-lg bg-black/25 hover:bg-black/40 text-xs font-bold"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  autoFocus
+                  value={note.text}
+                  onChange={(e) => setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, text: e.target.value } : n)))}
+                  placeholder="Write your full story, site notes, or specifications..."
+                  className="w-full flex-1 bg-transparent resize-none focus:outline-none text-base leading-relaxed"
+                />
+              </div>
+            </div>
+          );
+        })()
+      )}
     </div>
   );
 }

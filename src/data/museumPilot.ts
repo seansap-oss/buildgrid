@@ -163,6 +163,18 @@ export interface StickyNote {
   text: string;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
+  minimized?: boolean;
+  pinColor?: string;
+}
+
+export interface CanvasPin {
+  id: string;
+  x: number;
+  y: number;
+  color: string;
+  label?: string;
 }
 
 export interface TextAnnotation {
