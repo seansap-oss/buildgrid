@@ -18,6 +18,7 @@ import {
   type SnippetTemplate,
   type PenPathItem,
   type CanvasFrame,
+  type ActivityLogItem,
 } from "@/data/museumPilot";
 
 export type ProjectTemplateId =
@@ -64,6 +65,7 @@ export interface StoredWorkspace {
   edges: CanvasEdge[];
   penPaths?: PenPathItem[];
   frames?: CanvasFrame[];
+  activityLog?: ActivityLogItem[];
   notes: StickyNote[];
   annotations: TextAnnotation[];
   checkpoints: Checkpoint[];

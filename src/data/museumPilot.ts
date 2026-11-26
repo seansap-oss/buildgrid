@@ -7,6 +7,17 @@ export interface LayerItem {
   locked: boolean;
   lockedBy?: string;
   parentId?: string;
+  opacity?: number;
+  blendMode?: "normal" | "multiply" | "screen" | "overlay";
+}
+
+export interface ActivityLogItem {
+  id: string;
+  time: string;
+  author: string;
+  discipline: "Audio" | "Video" | "Dante" | "IT" | "Lighting" | "Floor Plan" | "Miro" | "Photopea" | "General";
+  action: string;
+  details: string;
 }
 
 export interface NodePort {
@@ -73,6 +84,14 @@ export interface CanvasNode {
   votes?: number;
   floorLevel?: string;
   extrudeHeight?: number;
+  filterBrightness?: number;
+  filterContrast?: number;
+  filterSaturation?: number;
+  filterBlur?: number;
+  filterHue?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  dropShadow?: boolean;
   visibleToClient: boolean;
   procurementStatus: "In Stock" | "Ordered" | "In Transit" | "Installed";
   internalCostINR: number;
@@ -142,6 +161,9 @@ export interface TextAnnotation {
   x: number;
   y: number;
   color: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
   fontFamily?: "sans" | "mono" | "serif" | "blueprint";
   layerId: string;
 }

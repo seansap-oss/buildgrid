@@ -57,11 +57,14 @@ import {
   ThumbsUp,
   ChevronLeft,
   LayoutGrid,
+  BarChart3,
+  RotateCw,
 } from "lucide-react";
 import {
   AUTHOR_COLOR_PRESETS,
   CREW_MEMBERS,
   DEFAULT_NODE_PORTS,
+  type ActivityLogItem,
   type CanvasEdge,
   type CanvasFrame,
   type CanvasNode,
@@ -88,6 +91,9 @@ import { VideoExportModal } from "@/components/studio/VideoExportModal";
 import { HelpLessonsModal } from "@/components/studio/HelpLessonsModal";
 import { SlackPanel } from "@/components/studio/SlackPanel";
 import { GridDraft3DPanel } from "@/components/studio/GridDraft3DPanel";
+import { DashboardPanel } from "@/components/studio/DashboardPanel";
+import { MiroPanel } from "@/components/studio/MiroPanel";
+import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
 
 type ToolMode =
   | "select"
@@ -113,7 +119,7 @@ interface HistorySnapshot {
 }
 
 interface DragState {
-  kind: "node" | "note" | "resize" | "resizeW" | "resizeH" | "pan" | "edgeLabel";
+  kind: "node" | "note" | "text" | "resize" | "resizeW" | "resizeH" | "pan" | "edgeLabel";
   id?: string;
   startX: number;
   startY: number;
@@ -266,7 +272,26 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [activeColorPreset, setActiveColorPreset] = useState(AUTHOR_COLOR_PRESETS[0]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("n-dsp");
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [activityLog, setActivityLog] = useState<ActivityLogItem[]>([
+    {
+      id: "log-init-1",
+      time: "10:30 AM",
+      author: "Alex",
+      discipline: "Dante",
+      action: "Saved v1.2",
+      details: "Completed 1hr Dante Stagebox & XR18 routing.",
+    },
+    {
+      id: "log-init-2",
+      time: "11:15 AM",
+      author: "Priya",
+      discipline: "Video",
+      action: "Updated VLAN 20",
+      details: "Linked AV-over-IP Matrix video lines & PoE check.",
+    },
+  ]);
 
   // Quick-Connect Popup from box corner
   const [quickConnectNodeId, setQuickConnectNodeId] = useState<string | null>(null);
@@ -282,6 +307,10 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showAppsMenu, setShowAppsMenu] = useState(false);
   const [showSlackPanel, setShowSlackPanel] = useState(false);
   const [showGridDraftPanel, setShowGridDraftPanel] = useState(false);
+  const [showDashboardPanel, setShowDashboardPanel] = useState(false);
+  const [showMiroPanel, setShowMiroPanel] = useState(false);
+  const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
   const [levels, setLevels] = useState<string[]>(["All Levels", "Ground Floor", "First Floor"]);
   const [activeLevel, setActiveLevel] = useState("All Levels");
   const [extrudedView, setExtrudedView] = useState(false);
@@ -321,6 +350,40 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   function showToast(msg: string) {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 2600);
+  }
+
+  function logActivity(
+    discipline: ActivityLogItem["discipline"],
+    action: string,
+    details: string
+  ) {
+    setActivityLog((prev) => [
+      {
+        id: "log-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 4),
+        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        author: activeCrew.name,
+        discipline,
+        action,
+        details,
+      },
+      ...prev.slice(0, 79),
+    ]);
+  }
+
+  function resetLayout() {
+    setShowToolbar(true);
+    setShowLayersPanel(true);
+    setShowRightPanel(true);
+    setShowSlackPanel(false);
+    setShowGridDraftPanel(false);
+    setShowDashboardPanel(false);
+    setShowMiroPanel(false);
+    setShowPhotopeaPanel(false);
+    setSkinnyToolbar(false);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setResetSignal((s) => s + 1);
+    showToast("Workspace layout reset to startup defaults");
   }
 
   const pushHistory = useCallback(() => {
@@ -382,6 +445,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setEdges(stored.edges);
     setPenPaths(stored.penPaths || []);
     setFrames(stored.frames || []);
+    if (stored.activityLog?.length) setActivityLog(stored.activityLog);
     setNotes(stored.notes);
     setAnnotations(stored.annotations);
     setCheckpoints(stored.checkpoints);
@@ -400,6 +464,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       edges,
       penPaths,
       frames,
+      activityLog,
       notes,
       annotations,
       checkpoints,
@@ -408,7 +473,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       snippets,
       updatedAt: new Date().toISOString(),
     });
-  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, notes, annotations, checkpoints, updates, floorPlan, snippets]);
+  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, activityLog, notes, annotations, checkpoints, updates, floorPlan, snippets]);
 
   // Workshop Timer Countdown
   useEffect(() => {
@@ -617,6 +682,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setSelectedNodeId(id);
     setSelectedEdgeId(null);
     setTool("select");
+    logActivity(type === "dsp" ? "Audio" : "General", `Added ${newNode.label}`, `Layer: ${layerId}`);
   }
 
   function handleOpenAnyFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -835,6 +901,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setQuickConnectNodeId(null);
     setSelectedEdgeId(newEdge.id);
     setRightTab("asset");
+    logActivity(qcSignal === "audio" || qcSignal === "speaker" ? "Audio" : qcSignal === "dante" ? "Dante" : qcSignal === "video" ? "Video" : "IT", `Connected ${newEdge.label}`, `Style: ${activeWireStyle}`);
   }
 
   function handleCanvasPointerDown(e: React.PointerEvent) {
@@ -901,8 +968,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       const id = "txt-" + Date.now().toString(36);
       setAnnotations((prev) => [
         ...prev,
-        { id, text: "Zone Label", x: Math.round(pos.x), y: Math.round(pos.y), color: "#e2e8f0", layerId: "layer-av" },
+        { id, text: "Zone Label", x: Math.round(pos.x), y: Math.round(pos.y), color: "#e2e8f0", fontSize: 14, bold: true, layerId: "layer-av" },
       ]);
+      setSelectedTextId(id);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setRightTab("asset");
       setTool("select");
       return;
     }
@@ -910,6 +981,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     if (pendingWire) setPendingWire(null);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    setSelectedTextId(null);
     setEditingNodeId(null);
   }
 
@@ -947,6 +1019,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       setNodes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, height: Math.max(24, drag.origH! + dy) } : n)));
     } else if (drag.kind === "note" && drag.id) {
       setNotes((prev) => prev.map((n) => (n.id === drag.id ? { ...n, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : n)));
+    } else if (drag.kind === "text" && drag.id) {
+      setAnnotations((prev) => prev.map((a) => (a.id === drag.id ? { ...a, x: Math.round(drag.origX + dx), y: Math.round(drag.origY + dy) } : a)));
     } else if (drag.kind === "edgeLabel" && drag.id) {
       setEdges((prev) =>
         prev.map((edge) =>
@@ -1228,18 +1302,55 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <button onClick={() => setShowToolbar((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Tools</button>
           <button onClick={() => setShowLayersPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Layers</button>
           <button onClick={() => setShowRightPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Panels</button>
+          <button
+            onClick={() => setShowDashboardPanel((v) => !v)}
+            className={`px-2 py-1 rounded-lg text-[10px] font-semibold border inline-flex items-center gap-1 ${
+              showDashboardPanel ? "bg-emerald-600 text-white border-emerald-500" : "border-slate-700 hover:bg-slate-700/40"
+            }`}
+            title="Open Activity Dashboard & Daily Report"
+          >
+            <BarChart3 className="w-3 h-3" /> Report
+          </button>
+          <button
+            onClick={resetLayout}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border border-slate-700 hover:bg-slate-700/40 inline-flex items-center gap-1"
+            title="Reset all floating panel positions & sizes without deleting canvas data"
+          >
+            <RotateCw className="w-3 h-3" /> Reset
+          </button>
           {/* Productivity Toolbox (+ Apps) */}
           <div className="relative">
             <button
               onClick={() => setShowAppsMenu((v) => !v)}
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-purple-600 hover:bg-purple-500 text-white inline-flex items-center gap-1"
-              title="Open Productivity Toolbox (Slack, GridDraft 3D, Photoshop, Miro)"
+              title="Open Productivity Toolbox (Miro, Photopea, Slack, GridDraft 3D, Report)"
             >
               <LayoutGrid className="w-3.5 h-3.5" /> + Apps
             </button>
             {showAppsMenu && (
-              <div className="absolute right-0 top-full mt-1 w-60 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
-                <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Toolbox</div>
+              <div className="absolute right-0 top-full mt-1 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
+                <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Apps &amp; Tools</div>
+                <button
+                  onClick={() => { setShowDashboardPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Activity Dashboard &amp; Report</span>
+                  <span className={showDashboardPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showDashboardPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowMiroPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Miro Collaboration Board</span>
+                  <span className={showMiroPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showMiroPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowPhotopeaPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Photopea Image &amp; FX Studio</span>
+                  <span className={showPhotopeaPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showPhotopeaPanel ? "ON" : "Add"}</span>
+                </button>
                 <button
                   onClick={() => { setShowSlackPanel((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
@@ -1254,6 +1365,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   <span>GridDraft 3D (Floor &amp; Furniture)</span>
                   <span className={showGridDraftPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showGridDraftPanel ? "ON" : "Add"}</span>
                 </button>
+                <div className="border-t border-slate-800 my-1" />
                 <button
                   onClick={() => { setShowToolbar((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
@@ -1265,7 +1377,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   onClick={() => { setShowLayersPanel((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
                 >
-                  <span>Discipline Layers</span>
+                  <span>Discipline Layers (Photoshop)</span>
                   <span className={showLayersPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showLayersPanel ? "ON" : "Add"}</span>
                 </button>
                 <button
@@ -1274,6 +1386,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 >
                   <span>Checkpoints &amp; Inspector</span>
                   <span className={showRightPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showRightPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { resetLayout(); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold text-center mt-1"
+                >
+                  ↺ Reset Workspace Layout
                 </button>
               </div>
             )}
@@ -1339,7 +1457,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             defaultX={26}
             defaultY={28}
             defaultW={skinnyToolbar ? 56 : 138}
-            minW={52}
+            minW={44}
+            resetSignal={resetSignal}
             theme={theme}
             onClose={() => setShowToolbar(false)}
             headerExtra={
@@ -1412,38 +1531,72 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             icon={<Layers className="w-3.5 h-3.5 text-sky-400" />}
             defaultX={26}
             defaultY={490}
-            defaultW={235}
-            defaultH={215}
+            defaultW={250}
+            defaultH={235}
+            minW={150}
+            resetSignal={resetSignal}
             theme={theme}
             onClose={() => setShowLayersPanel(false)}
           >
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               {layers
                 .filter((l) => !l.parentId || avExpanded)
                 .map((layer) => (
                   <div
                     key={layer.id}
-                    className={`flex items-center justify-between text-xs px-1.5 py-1 rounded hover:bg-slate-700/30 ${
-                      layer.parentId ? "ml-3" : "font-semibold"
-                    }`}
+                    className={`rounded hover:bg-slate-700/30 p-1 space-y-1 ${layer.parentId ? "ml-3" : "font-semibold"}`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      {layer.id === "layer-av" && (
-                        <button onClick={() => setAvExpanded((v) => !v)}>
-                          {avExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                    <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {layer.id === "layer-av" && (
+                          <button onClick={() => setAvExpanded((v) => !v)}>
+                            {avExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                          </button>
+                        )}
+                        <button onClick={() => toggleLayer(layer.id)} className="flex items-center gap-1.5 truncate">
+                          {layer.visible ? <Eye className="w-3.5 h-3.5 text-sky-400 shrink-0" /> : <EyeOff className="w-3.5 h-3.5 opacity-40 shrink-0" />}
+                          <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: layer.color }} />
+                          <span className={`truncate ${layer.visible ? "" : "opacity-40 line-through"}`}>{layer.name}</span>
                         </button>
-                      )}
-                      <button onClick={() => toggleLayer(layer.id)} className="flex items-center gap-1.5 truncate">
-                        {layer.visible ? <Eye className="w-3.5 h-3.5 text-sky-400 shrink-0" /> : <EyeOff className="w-3.5 h-3.5 opacity-40 shrink-0" />}
-                        <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ backgroundColor: layer.color }} />
-                        <span className={`truncate ${layer.visible ? "" : "opacity-40 line-through"}`}>{layer.name}</span>
-                      </button>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button onClick={() => duplicateLayer(layer)} title="Duplicate Layer" className="opacity-60 hover:opacity-100"><CopyPlus className="w-3 h-3" /></button>
+                        <button onClick={() => toggleLock(layer.id)} title="Lock Layer" className="opacity-75 hover:opacity-100">
+                          {layer.locked ? <Lock className="w-3 h-3 text-amber-400" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button onClick={() => duplicateLayer(layer)} title="Duplicate Layer" className="opacity-60 hover:opacity-100"><CopyPlus className="w-3 h-3" /></button>
-                      <button onClick={() => toggleLock(layer.id)} title="Lock Layer" className="opacity-75 hover:opacity-100">
-                        {layer.locked ? <Lock className="w-3 h-3 text-amber-400" /> : <Unlock className="w-3 h-3" />}
-                      </button>
+                    {/* Photoshop-style Layer Opacity & Blend Mode */}
+                    <div className="flex items-center gap-1.5 pl-4 text-[10px]">
+                      <select
+                        value={layer.blendMode || "normal"}
+                        onChange={(e) =>
+                          setLayers((prev) =>
+                            prev.map((l) => (l.id === layer.id ? { ...l, blendMode: e.target.value as LayerItem["blendMode"] } : l))
+                          )
+                        }
+                        className="px-1 py-0.5 rounded bg-slate-950/60 border border-slate-700/70"
+                        title="Layer Blend Mode"
+                      >
+                        <option value="normal">Normal</option>
+                        <option value="multiply">Multiply</option>
+                        <option value="screen">Screen</option>
+                        <option value="overlay">Overlay</option>
+                      </select>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={1}
+                        step={0.05}
+                        value={layer.opacity ?? 1}
+                        onChange={(e) =>
+                          setLayers((prev) =>
+                            prev.map((l) => (l.id === layer.id ? { ...l, opacity: Number(e.target.value) } : l))
+                          )
+                        }
+                        title={`Layer Opacity: ${Math.round((layer.opacity ?? 1) * 100)}%`}
+                        className="flex-1 accent-sky-500 h-1"
+                      />
                     </div>
                   </div>
                 ))}
@@ -1646,12 +1799,21 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       height: node.height,
                       backgroundColor: node.color,
                       color: node.textColor || "#f8fafc",
-                      opacity: node.opacity ?? 1,
-                      mixBlendMode: node.blendMode || "normal",
-                      transform: node.rotation ? `rotate(${node.rotation}deg)` : undefined,
+                      opacity: (node.opacity ?? 1) * (layers.find((l) => l.id === node.layerId)?.opacity ?? 1),
+                      mixBlendMode: node.blendMode || layers.find((l) => l.id === node.layerId)?.blendMode || "normal",
+                      filter: `brightness(${node.filterBrightness ?? 100}%) contrast(${node.filterContrast ?? 100}%) saturate(${node.filterSaturation ?? 100}%) hue-rotate(${node.filterHue ?? 0}deg) blur(${node.filterBlur ?? 0}px)`,
+                      transform: [
+                        node.rotation ? `rotate(${node.rotation}deg)` : "",
+                        node.flipH ? "scaleX(-1)" : "",
+                        node.flipV ? "scaleY(-1)" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined,
                       boxShadow: extrudedView
                         ? `${Math.round((node.extrudeHeight || 12) * 0.6)}px ${Math.round(node.extrudeHeight || 12)}px 0px rgba(15,23,42,0.85)`
-                        : undefined,
+                        : node.dropShadow
+                          ? "0 14px 30px rgba(56, 189, 248, 0.35)"
+                          : undefined,
                       borderRadius: node.shape === "circle" ? "9999px" : "12px",
                       borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : node.borderColor || "#475569",
                     }}
@@ -1773,18 +1935,51 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 );
               })}
 
-            {/* Text Annotations */}
+            {/* Draggable, Colorable, Duplicatable Text Annotations */}
             {annotations
               .filter((a) => visibleLayerIds.has(a.layerId))
               .map((ann) => (
-                <input
+                <div
                   key={ann.id}
-                  value={ann.text}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))}
-                  style={{ left: ann.x, top: ann.y, color: ann.color }}
-                  className="absolute bg-transparent border border-transparent focus:border-slate-500 rounded px-1.5 py-0.5 text-xs font-semibold focus:outline-none"
-                />
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setSelectedTextId(ann.id);
+                    setSelectedNodeId(null);
+                    setSelectedEdgeId(null);
+                    setRightTab("asset");
+                    dragRef.current = { kind: "text", id: ann.id, startX: e.clientX, startY: e.clientY, origX: ann.x, origY: ann.y };
+                  }}
+                  style={{ left: ann.x, top: ann.y }}
+                  className={`absolute group flex items-center gap-1 rounded px-1 py-0.5 cursor-move ${
+                    selectedTextId === ann.id ? "ring-2 ring-sky-400 bg-slate-900/50" : ""
+                  }`}
+                >
+                  <input
+                    value={ann.text}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))}
+                    style={{
+                      color: ann.color,
+                      fontSize: ann.fontSize || 13,
+                      fontWeight: ann.bold ? 700 : 600,
+                      fontStyle: ann.italic ? "italic" : "normal",
+                    }}
+                    className="bg-transparent focus:outline-none min-w-[80px]"
+                  />
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pushHistory();
+                      const dupId = "txt-" + Date.now().toString(36);
+                      setAnnotations((prev) => [...prev, { ...ann, id: dupId, x: ann.x + 24, y: ann.y + 24 }]);
+                      setSelectedTextId(dupId);
+                    }}
+                    title="Duplicate Text"
+                    className="no-print opacity-0 group-hover:opacity-100 p-0.5 rounded bg-slate-800 text-sky-400 text-[10px]"
+                  >
+                    <CopyPlus className="w-3 h-3" />
+                  </button>
+                </div>
               ))}
 
             {/* Floating Canvas Sticky Notes */}
@@ -1871,6 +2066,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             defaultY={28}
             defaultW={315}
             defaultH={640}
+            minW={180}
+            resetSignal={resetSignal}
             theme={theme}
             onClose={() => setShowRightPanel(false)}
           >
@@ -1970,12 +2167,91 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         <label className="flex flex-col gap-0.5"><span>Rotate ({selectedNode.rotation || 0}°)</span><input type="range" min={-180} max={180} value={selectedNode.rotation || 0} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, rotation: Number(e.target.value) } : n)))} className="accent-sky-500" /></label>
                         <label className="flex flex-col gap-0.5"><span>Opacity ({Math.round((selectedNode.opacity ?? 1) * 100)}%)</span><input type="range" min={0.2} max={1} step={0.05} value={selectedNode.opacity ?? 1} onChange={(e) => setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, opacity: Number(e.target.value) } : n)))} className="accent-sky-500" /></label>
                       </div>
+
+                      {/* Attach Audio, Video, PDF, or Image Directly in Inspector */}
+                      <div className="space-y-1.5 pt-1 border-t border-slate-700/60">
+                        <div className="text-[10px] font-bold uppercase opacity-70">Attach Media (Audio / Video / PDF / Photo)</div>
+                        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                          {(
+                            [
+                              { label: "+ Audio", accept: "audio/*", kind: "audio" },
+                              { label: "+ Video", accept: "video/*", kind: "video" },
+                              { label: "+ PDF", accept: "application/pdf,.pdf", kind: "pdf" },
+                              { label: "+ Image", accept: "image/*", kind: "image" },
+                            ] as const
+                          ).map((m) => (
+                            <label key={m.kind} className="cursor-pointer py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-center font-semibold text-slate-200">
+                              {m.label}
+                              <input
+                                type="file"
+                                accept={m.accept}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  const reader = new FileReader();
+                                  reader.onload = () => {
+                                    if (typeof reader.result !== "string") return;
+                                    const item: MediaAttachment = { id: "med-" + Date.now().toString(36), kind: m.kind, name: f.name, url: reader.result };
+                                    setNodes((prev) =>
+                                      prev.map((n) =>
+                                        n.id === selectedNode.id ? { ...n, mediaItems: [...(n.mediaItems || []), item] } : n
+                                      )
+                                    );
+                                    logActivity(m.kind === "audio" ? "Audio" : m.kind === "video" ? "Video" : "General", `Attached ${m.kind}`, `${f.name} added to ${selectedNode.label}`);
+                                  };
+                                  reader.readAsDataURL(f);
+                                }}
+                              />
+                            </label>
+                          ))}
+                        </div>
+                        {selectedNode.mediaItems && selectedNode.mediaItems.length > 0 && (
+                          <div className="space-y-1 max-h-24 overflow-y-auto">
+                            {selectedNode.mediaItems.map((m) => (
+                              <div key={m.id} className="flex items-center justify-between px-2 py-1 rounded bg-slate-950/60 border border-slate-800 text-[10px]">
+                                <span className="truncate">{m.kind.toUpperCase()}: {m.name}</span>
+                                <button
+                                  onClick={() =>
+                                    setNodes((prev) =>
+                                      prev.map((n) =>
+                                        n.id === selectedNode.id ? { ...n, mediaItems: (n.mediaItems || []).filter((x) => x.id !== m.id) } : n
+                                      )
+                                    )
+                                  }
+                                  className="text-rose-400 ml-1"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </>
                   ) : selectedEdge ? (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between">
                         <span className="font-bold opacity-70 uppercase text-[10px]">Wire &amp; Signal Tools</span>
-                        <button onClick={() => { pushHistory(); setEdges((prev) => prev.filter((e) => e.id !== selectedEdge.id)); setSelectedEdgeId(null); }} className="text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => {
+                              pushHistory();
+                              const id = "e-dup-" + Date.now().toString(36);
+                              setEdges((prev) => [
+                                ...prev,
+                                { ...selectedEdge, id, label: `${selectedEdge.label} Copy`, labelOffsetY: (selectedEdge.labelOffsetY || 0) + 18 },
+                              ]);
+                              setSelectedEdgeId(id);
+                              logActivity(selectedEdge.signalType === "audio" ? "Audio" : "Video", "Duplicated wire", selectedEdge.label);
+                            }}
+                            title="Duplicate Wire & Text"
+                            className="text-sky-400 hover:text-sky-300"
+                          >
+                            <CopyPlus className="w-3.5 h-3.5" />
+                          </button>
+                          <button onClick={() => { pushHistory(); setEdges((prev) => prev.filter((e) => e.id !== selectedEdge.id)); setSelectedEdgeId(null); }} className="text-rose-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                        </div>
                       </div>
                       <input value={selectedEdge.label} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, label: e.target.value } : x)))} className="w-full px-2 py-1.5 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold" />
                       <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -1987,8 +2263,84 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         <label className="flex flex-col gap-0.5"><span className="opacity-70">Resolution</span><select value={selectedEdge.resolution || ""} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, resolution: (e.target.value || undefined) as CanvasEdge["resolution"] } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="">N/A</option><option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4K">4K</option></select></label>
                       </div>
                     </div>
+                  ) : selectedTextId && annotations.find((a) => a.id === selectedTextId) ? (
+                    (() => {
+                      const ann = annotations.find((a) => a.id === selectedTextId)!;
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold opacity-70 uppercase text-[10px]">Photoshop Text Tool</span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={() => {
+                                  pushHistory();
+                                  const dupId = "txt-" + Date.now().toString(36);
+                                  setAnnotations((prev) => [...prev, { ...ann, id: dupId, x: ann.x + 24, y: ann.y + 24 }]);
+                                  setSelectedTextId(dupId);
+                                }}
+                                title="Duplicate Text"
+                                className="text-sky-400"
+                              >
+                                <CopyPlus className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => {
+                                  pushHistory();
+                                  setAnnotations((prev) => prev.filter((a) => a.id !== ann.id));
+                                  setSelectedTextId(null);
+                                }}
+                                className="text-rose-400"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            value={ann.text}
+                            onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))}
+                            className="w-full px-2 py-1.5 rounded bg-slate-950/60 border border-slate-700 text-xs font-semibold"
+                          />
+                          <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                            <label className="flex flex-col gap-0.5">
+                              <span>Text RGB</span>
+                              <input
+                                type="color"
+                                value={ann.color}
+                                onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, color: e.target.value } : a)))}
+                                className="w-full h-6 rounded cursor-pointer"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <span>Size ({ann.fontSize || 13}px)</span>
+                              <input
+                                type="range"
+                                min={10}
+                                max={36}
+                                value={ann.fontSize || 13}
+                                onChange={(e) => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, fontSize: Number(e.target.value) } : a)))}
+                                className="accent-sky-500"
+                              />
+                            </label>
+                            <div className="flex items-end gap-1">
+                              <button
+                                onClick={() => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, bold: !a.bold } : a)))}
+                                className={`flex-1 py-1 rounded border font-bold ${ann.bold ? "bg-sky-600 text-white border-sky-500" : "border-slate-700"}`}
+                              >
+                                B
+                              </button>
+                              <button
+                                onClick={() => setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, italic: !a.italic } : a)))}
+                                className={`flex-1 py-1 rounded border italic ${ann.italic ? "bg-sky-600 text-white border-sky-500" : "border-slate-700"}`}
+                              >
+                                I
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()
                   ) : (
-                    <div className="opacity-60">Select any box or wire to resize, edit colors, attach media, or change wire coil/arc style.</div>
+                    <div className="opacity-60">Select any box, wire, or text label to resize, duplicate, edit RGB colors, or attach audio/video/PDFs.</div>
                   )}
                 </div>
               )}
@@ -2130,7 +2482,115 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             },
           ]);
           setSelectedNodeId(id);
+          logActivity("Floor Plan", `Dropped ${preset.label}`, `Level: ${activeLevel}`);
         }}
+      />
+
+      {/* Activity Dashboard & Daily Step-by-Step Report */}
+      <DashboardPanel
+        open={showDashboardPanel}
+        onClose={() => setShowDashboardPanel(false)}
+        resetSignal={resetSignal}
+        theme={theme}
+        nodes={nodes}
+        edges={edges}
+        checkpoints={checkpoints}
+        activityLog={activityLog}
+      />
+
+      {/* Miro Collaboration Board App */}
+      <MiroPanel
+        open={showMiroPanel}
+        onClose={() => setShowMiroPanel(false)}
+        resetSignal={resetSignal}
+        theme={theme}
+        frames={frames}
+        nodes={nodes}
+        onAddFrame={() => {
+          const id = "fr-" + Date.now().toString(36);
+          setFrames((prev) => [...prev, { id, title: `Frame ${prev.length + 1}`, x: 120 + prev.length * 40, y: 90, width: 440, height: 340, color: "#6366f1" }]);
+          logActivity("Miro", "Added Slide Frame", `Frame ${frames.length + 1}`);
+        }}
+        onAddMindMapBranch={() => {
+          const parent = selectedNode || nodes[0];
+          if (!parent) return;
+          pushHistory();
+          const newId = "n-br-" + Date.now().toString(36);
+          setNodes((prev) => [...prev, { ...JSON.parse(JSON.stringify(parent)), id: newId, label: "New Idea Branch", subtitle: "Mind Map", x: parent.x + parent.width + 90, y: parent.y, votes: 0 }]);
+          setEdges((prev) => [...prev, { id: "e-br-" + Date.now().toString(36), from: parent.id, to: newId, layerId: parent.layerId, label: "Branch", color: "#38bdf8", wireStyle: "curve" }]);
+          setSelectedNodeId(newId);
+          logActivity("Miro", "Added Mind Map branch", `From ${parent.label}`);
+        }}
+        onAddKanbanBoard={() => {
+          pushHistory();
+          const cols = ["Backlog", "In Progress", "Done"];
+          const colors = ["#1e293b", "#172554", "#064e3b"];
+          const base = Date.now().toString(36);
+          const created = cols.map((col, idx) => ({
+            ...DEFAULT_NODE_PORTS,
+            id: `kb-${base}-${idx}`,
+            label: `${col} Card`,
+            subtitle: "Kanban Task",
+            type: "zone" as const,
+            shape: "rect" as const,
+            layerId: "layer-av",
+            x: 140 + idx * 240,
+            y: 150,
+            width: 210,
+            height: 110,
+            color: colors[idx],
+            borderColor: "#38bdf8",
+            visibleToClient: true,
+            procurementStatus: "Ordered" as const,
+            internalCostINR: 0,
+            clientPriceINR: 0,
+            ports: DEFAULT_NODE_PORTS,
+          }));
+          setNodes((prev) => [...prev, ...created]);
+          logActivity("Miro", "Added Kanban Sprint Board", "Backlog / In Progress / Done");
+        }}
+        onAddStickyCluster={() => {
+          pushHistory();
+          const base = Date.now().toString(36);
+          setNotes((prev) => [
+            ...prev,
+            { id: `sn-${base}-1`, author: activeCrew.name, bgColor: "#2563eb", textColor: "#fff", text: "Idea 1", x: 160, y: 120 },
+            { id: `sn-${base}-2`, author: activeCrew.name, bgColor: "#059669", textColor: "#fff", text: "Idea 2", x: 350, y: 120 },
+            { id: `sn-${base}-3`, author: activeCrew.name, bgColor: "#d97706", textColor: "#fff", text: "Idea 3", x: 540, y: 120 },
+          ]);
+          logActivity("Miro", "Dropped 3x Sticky Note cluster", "Brainstorm session");
+        }}
+        onStartPresentation={() => {
+          if (frames.length === 0) {
+            showToast("Add a Frame first!");
+            return;
+          }
+          setPresenting(true);
+          setPresentIdx(0);
+          setPan({ x: -frames[0].x + 120, y: -frames[0].y + 80 });
+        }}
+        onFocusNode={(nodeId) => {
+          const target = nodes.find((n) => n.id === nodeId);
+          if (target) {
+            setSelectedNodeId(target.id);
+            setPan({ x: -target.x + 300, y: -target.y + 200 });
+          }
+        }}
+      />
+
+      {/* Photopea Image & FX Studio App */}
+      <PhotopeaPanel
+        open={showPhotopeaPanel}
+        onClose={() => setShowPhotopeaPanel(false)}
+        resetSignal={resetSignal}
+        theme={theme}
+        selectedNode={selectedNode}
+        onUpdateNode={(patch) => {
+          if (!selectedNode) return;
+          setNodes((prev) => prev.map((n) => (n.id === selectedNode.id ? { ...n, ...patch } : n)));
+          logActivity("Photopea", "Updated FX / Transform", selectedNode.label);
+        }}
+        onUploadPhoto={() => imageInputRef.current?.click()}
       />
     </div>
   );
