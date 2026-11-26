@@ -61,7 +61,7 @@ export interface CanvasNode {
   label: string;
   subtitle: string;
   type: "equipment" | "dsp" | "zone";
-  shape?: "rect" | "circle" | "polygon" | "wall" | "image" | "text";
+  shape?: "rect" | "circle" | "polygon" | "wall" | "image" | "text" | "diamond" | "cylinder" | "pill";
   layerId: string;
   x: number;
   y: number;
@@ -120,6 +120,8 @@ export interface CanvasEdge {
   signalType?: "video" | "audio" | "dante" | "network" | "control" | "power" | "speaker";
   resolution?: "480p" | "720p" | "1080p" | "4K";
   wireStyle?: "orthogonal" | "straight" | "curve" | "arc" | "zigzag" | "coil";
+  endCap?: "arrow" | "dot" | "none";
+  strokeWidth?: number;
   labelSide?: "left" | "right" | "top" | "bottom";
   labelOffsetX?: number;
   labelOffsetY?: number;
@@ -142,6 +144,14 @@ export interface CanvasFrame {
   width: number;
   height: number;
   color: string;
+}
+
+export interface CanvasStamp {
+  id: string;
+  emoji: string;
+  author: string;
+  x: number;
+  y: number;
 }
 
 export interface StickyNote {

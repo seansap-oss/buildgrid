@@ -68,6 +68,7 @@ import {
   type CanvasEdge,
   type CanvasFrame,
   type CanvasNode,
+  type CanvasStamp,
   type Checkpoint,
   type CrewMember,
   type FloorPlanState,
@@ -94,6 +95,7 @@ import { GridDraft3DPanel } from "@/components/studio/GridDraft3DPanel";
 import { DashboardPanel } from "@/components/studio/DashboardPanel";
 import { MiroPanel } from "@/components/studio/MiroPanel";
 import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
+import { FigJamPanel } from "@/components/studio/FigJamPanel";
 
 type ToolMode =
   | "select"
@@ -310,6 +312,10 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showDashboardPanel, setShowDashboardPanel] = useState(false);
   const [showMiroPanel, setShowMiroPanel] = useState(false);
   const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
+  const [showFigJamPanel, setShowFigJamPanel] = useState(false);
+  const [stamps, setStamps] = useState<CanvasStamp[]>([]);
+  const [activeStampEmoji, setActiveStampEmoji] = useState<string | null>(null);
+  const [cursorChat, setCursorChat] = useState<{ x: number; y: number; text: string } | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [levels, setLevels] = useState<string[]>(["All Levels", "Ground Floor", "First Floor"]);
   const [activeLevel, setActiveLevel] = useState("All Levels");
@@ -379,6 +385,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setShowDashboardPanel(false);
     setShowMiroPanel(false);
     setShowPhotopeaPanel(false);
+    setShowFigJamPanel(false);
+    setActiveStampEmoji(null);
     setSkinnyToolbar(false);
     setZoom(1);
     setPan({ x: 0, y: 0 });
@@ -445,6 +453,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setEdges(stored.edges);
     setPenPaths(stored.penPaths || []);
     setFrames(stored.frames || []);
+    setStamps(stored.stamps || []);
     if (stored.activityLog?.length) setActivityLog(stored.activityLog);
     setNotes(stored.notes);
     setAnnotations(stored.annotations);
@@ -464,6 +473,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       edges,
       penPaths,
       frames,
+      stamps,
       activityLog,
       notes,
       annotations,
@@ -473,7 +483,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       snippets,
       updatedAt: new Date().toISOString(),
     });
-  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, activityLog, notes, annotations, checkpoints, updates, floorPlan, snippets]);
+  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, stamps, activityLog, notes, annotations, checkpoints, updates, floorPlan, snippets]);
 
   // Workshop Timer Countdown
   useEffect(() => {
@@ -500,6 +510,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       if (e.code === "Space") {
         e.preventDefault();
         setSpaceDown(true);
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setCursorChat({ x: mouseCanvasPos.x || 320, y: mouseCanvasPos.y || 220, text: "" });
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "z") {
         e.preventDefault();
         handleRedo();
@@ -656,6 +669,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       wall: "Architectural Wall",
       image: "Photo Collage",
       text: "Text Label",
+      diamond: "Decision?",
+      cylinder: "Database / Rack",
+      pill: "Start / End",
     };
     const newNode: CanvasNode = {
       id,
@@ -924,6 +940,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
 
     if (tool === "pan" || spaceDown) {
       dragRef.current = { kind: "pan", startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
+      return;
+    }
+
+    if (activeStampEmoji) {
+      setStamps((prev) => [
+        ...prev,
+        { id: "stp-" + Date.now().toString(36), emoji: activeStampEmoji, author: activeCrew.name, x: Math.round(pos.x), y: Math.round(pos.y) },
+      ]);
       return;
     }
 
@@ -1345,6 +1369,13 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   <span className={showMiroPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showMiroPanel ? "ON" : "Add"}</span>
                 </button>
                 <button
+                  onClick={() => { setShowFigJamPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>FigJam Diagramming Studio</span>
+                  <span className={showFigJamPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showFigJamPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
                   onClick={() => { setShowPhotopeaPanel((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
                 >
@@ -1684,6 +1715,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
 
             {/* SVG Wires + Free-Draw Pen Paths (Curves, Arcs, Zigzag, Guitar Cable Coil) */}
             <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+              <defs>
+                <marker id="fj-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                  <path d="M0,0 L8,4 L0,8 Z" fill="#a78bfa" />
+                </marker>
+                <marker id="fj-dot" markerWidth="6" markerHeight="6" refX="3" refY="3">
+                  <circle cx="3" cy="3" r="2.5" fill="#38bdf8" />
+                </marker>
+              </defs>
               {edges
                 .filter((e) => visibleLayerIds.has(e.layerId))
                 .map((edge, edgeIdx) => {
@@ -1708,7 +1747,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   return (
                     <g key={edge.id} className="pointer-events-auto cursor-pointer">
                       <path d={pathD} fill="none" stroke="transparent" strokeWidth={14} onClick={(ev) => { ev.stopPropagation(); setSelectedEdgeId(edge.id); setSelectedNodeId(null); setRightTab("asset"); }} />
-                      <path d={pathD} fill="none" stroke={strokeColor} strokeWidth={isSelected ? 3.5 : 2.25} onClick={(ev) => { ev.stopPropagation(); setSelectedEdgeId(edge.id); setSelectedNodeId(null); setRightTab("asset"); }} />
+                      <path
+                        d={pathD}
+                        fill="none"
+                        stroke={strokeColor}
+                        strokeWidth={isSelected ? (edge.strokeWidth || 2.25) + 1.5 : edge.strokeWidth || 2.25}
+                        markerEnd={edge.endCap === "arrow" ? "url(#fj-arrow)" : edge.endCap === "dot" ? "url(#fj-dot)" : undefined}
+                        onClick={(ev) => { ev.stopPropagation(); setSelectedEdgeId(edge.id); setSelectedNodeId(null); setRightTab("asset"); }}
+                      />
                       <text
                         x={labelX}
                         y={labelY}
@@ -1814,7 +1860,16 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         : node.dropShadow
                           ? "0 14px 30px rgba(56, 189, 248, 0.35)"
                           : undefined,
-                      borderRadius: node.shape === "circle" ? "9999px" : "12px",
+                      borderRadius:
+                        node.shape === "circle" || node.shape === "pill"
+                          ? "9999px"
+                          : node.shape === "cylinder"
+                            ? "20px / 10px"
+                            : "12px",
+                      clipPath:
+                        node.shape === "diamond"
+                          ? "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)"
+                          : undefined,
                       borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : node.borderColor || "#475569",
                     }}
                     className={`absolute p-2.5 border-2 shadow-xl flex flex-col justify-between ${fontClass} ${
@@ -1929,6 +1984,55 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                           title="Drag to resize height"
                           className="no-print absolute left-1/2 -bottom-1.5 -translate-x-1/2 w-6 h-2.5 rounded-sm bg-sky-400 border border-slate-950 cursor-ns-resize z-30"
                         />
+                        {/* FigJam 4-Way Quick-Create (+) Handles */}
+                        {(
+                          [
+                            { dir: "right", cls: "-right-7 top-1/2 -translate-y-1/2", dx: node.width + 90, dy: 0 },
+                            { dir: "left", cls: "-left-7 top-1/2 -translate-y-1/2", dx: -(node.width + 90), dy: 0 },
+                            { dir: "bottom", cls: "left-1/2 -bottom-7 -translate-x-1/2", dx: 0, dy: node.height + 70 },
+                            { dir: "top", cls: "left-1/2 -top-7 -translate-x-1/2", dx: 0, dy: -(node.height + 70) },
+                          ] as const
+                        ).map((q) => (
+                          <button
+                            key={q.dir}
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              pushHistory();
+                              const newId = "fj-q-" + Date.now().toString(36);
+                              setNodes((prev) => [
+                                ...prev,
+                                {
+                                  ...JSON.parse(JSON.stringify(node)),
+                                  id: newId,
+                                  label: "Next Step",
+                                  x: node.x + q.dx,
+                                  y: node.y + q.dy,
+                                  votes: 0,
+                                },
+                              ]);
+                              setEdges((prev) => [
+                                ...prev,
+                                {
+                                  id: "fj-qe-" + Date.now().toString(36),
+                                  from: node.id,
+                                  to: newId,
+                                  layerId: node.layerId,
+                                  label: "Flow",
+                                  color: "#a78bfa",
+                                  wireStyle: "curve",
+                                  endCap: "arrow",
+                                  strokeWidth: 2.5,
+                                },
+                              ]);
+                              setSelectedNodeId(newId);
+                            }}
+                            title={`FigJam Quick-Create (${q.dir})`}
+                            className={`no-print absolute ${q.cls} w-5 h-5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center justify-center shadow-lg border border-white/40 z-30`}
+                          >
+                            +
+                          </button>
+                        ))}
                       </>
                     )}
                   </div>
@@ -2044,7 +2148,52 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             </div>
           )}
 
-          {/* Print-Only Engineering Title Block */}
+            {/* FigJam Reaction Stamps */}
+            {stamps.map((stp) => (
+              <div
+                key={stp.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setStamps((prev) => prev.filter((s) => s.id !== stp.id));
+                }}
+                title={`${stp.author} stamped ${stp.emoji} (Click to remove)`}
+                style={{ left: stp.x - 14, top: stp.y - 14 }}
+                className="no-print absolute text-2xl cursor-pointer hover:scale-125 transition-transform z-20 drop-shadow-lg"
+              >
+                {stp.emoji}
+              </div>
+            ))}
+
+            {/* FigJam Cursor Chat Bubble ("/" Key) */}
+            {cursorChat && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{ left: cursorChat.x + 12, top: cursorChat.y + 12 }}
+                className="no-print absolute z-50 rounded-2xl rounded-tl-none bg-violet-600 text-white px-3 py-1.5 shadow-2xl flex items-center gap-2 text-xs"
+              >
+                <span className="font-bold opacity-80">{activeCrew.name}:</span>
+                <input
+                  autoFocus
+                  value={cursorChat.text}
+                  onChange={(e) => setCursorChat({ ...cursorChat, text: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setCursorChat(null);
+                    if (e.key === "Enter" && cursorChat.text.trim()) {
+                      setUpdates((prev) => [
+                        { id: "u-" + Date.now().toString(36), author: activeCrew.name, color: activeCrew.color, message: `💬 ${cursorChat.text.trim()}`, time: "Now" },
+                        ...prev,
+                      ]);
+                      setCursorChat(null);
+                    }
+                  }}
+                  placeholder="Type cursor chat & Enter..."
+                  className="bg-transparent focus:outline-none placeholder:text-violet-200 w-40"
+                />
+                <button onClick={() => setCursorChat(null)} className="opacity-75 hover:opacity-100">✕</button>
+              </div>
+            )}
+
+            {/* Print-Only Engineering Title Block */}
           <div className="print-only hidden fixed bottom-4 left-4 right-4 border-2 border-slate-800 bg-white text-slate-900 p-3 rounded-lg text-xs justify-between items-center">
             <div>
               <div className="font-bold text-sm">BuildGrid Studio — AviT Solutions</div>
@@ -2261,6 +2410,10 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       <div className="grid grid-cols-2 gap-2 text-[11px]">
                         <label className="flex flex-col gap-0.5"><span className="opacity-70">Label Side</span><select value={selectedEdge.labelSide || "top"} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, labelSide: e.target.value as CanvasEdge["labelSide"], labelOffsetX: 0, labelOffsetY: 0 } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label>
                         <label className="flex flex-col gap-0.5"><span className="opacity-70">Resolution</span><select value={selectedEdge.resolution || ""} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, resolution: (e.target.value || undefined) as CanvasEdge["resolution"] } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="">N/A</option><option value="480p">480p</option><option value="720p">720p</option><option value="1080p">1080p</option><option value="4K">4K</option></select></label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">End Cap</span><select value={selectedEdge.endCap || "none"} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, endCap: e.target.value as CanvasEdge["endCap"] } : x)))} className="px-2 py-1 rounded bg-slate-950/60 border border-slate-700"><option value="none">None</option><option value="arrow">Arrowhead</option><option value="dot">Dot</option></select></label>
+                        <label className="flex flex-col gap-0.5"><span className="opacity-70">Stroke ({selectedEdge.strokeWidth || 2.25}px)</span><input type="range" min={1.5} max={6} step={0.5} value={selectedEdge.strokeWidth || 2.25} onChange={(e) => setEdges((prev) => prev.map((x) => (x.id === selectedEdge.id ? { ...x, strokeWidth: Number(e.target.value) } : x)))} className="accent-violet-500 mt-1" /></label>
                       </div>
                     </div>
                   ) : selectedTextId && annotations.find((a) => a.id === selectedTextId) ? (
@@ -2591,6 +2744,51 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           logActivity("Photopea", "Updated FX / Transform", selectedNode.label);
         }}
         onUploadPhoto={() => imageInputRef.current?.click()}
+      />
+
+      {/* FigJam Diagramming Studio App */}
+      <FigJamPanel
+        open={showFigJamPanel}
+        onClose={() => setShowFigJamPanel(false)}
+        resetSignal={resetSignal}
+        theme={theme}
+        activeStampEmoji={activeStampEmoji}
+        onSelectStamp={setActiveStampEmoji}
+        onTriggerCursorChat={() => setCursorChat({ x: mouseCanvasPos.x || 320, y: mouseCanvasPos.y || 220, text: "" })}
+        onAddFigJamShape={(shape, label) => {
+          pushHistory();
+          const id = "fj-" + Date.now().toString(36);
+          setNodes((prev) => [
+            ...prev,
+            {
+              id,
+              label,
+              subtitle: "FigJam Shape",
+              type: "zone",
+              shape,
+              layerId: "layer-av",
+              x: 240 + (prev.length % 4) * 50,
+              y: 180 + (prev.length % 3) * 50,
+              width: shape === "diamond" ? 170 : 195,
+              height: shape === "diamond" ? 115 : 92,
+              color: "#1e1b4b",
+              borderColor: "#a78bfa",
+              visibleToClient: true,
+              procurementStatus: "Ordered",
+              internalCostINR: 0,
+              clientPriceINR: 0,
+              ports: DEFAULT_NODE_PORTS.map((p) => ({ ...p, id: `${id}-${p.id}` })),
+            },
+          ]);
+          setSelectedNodeId(id);
+          logActivity("Miro", `Added FigJam ${shape}`, label);
+        }}
+        onImportMermaid={(newNodes, newEdges) => {
+          pushHistory();
+          setNodes((prev) => [...prev, ...newNodes]);
+          setEdges((prev) => [...prev, ...newEdges]);
+          logActivity("Miro", "Generated Mermaid.js Flow", `${newNodes.length} shapes, ${newEdges.length} connectors`);
+        }}
       />
     </div>
   );
