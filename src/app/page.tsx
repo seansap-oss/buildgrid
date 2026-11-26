@@ -105,7 +105,7 @@ export default function HomePage() {
             <div className="text-base font-bold tracking-tight flex items-center gap-2">
               BuildGrid Studio
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">
-                v0.9
+                v1.0
               </span>
             </div>
             <div className="text-[11px] opacity-70">AviT Solutions • Design, CAD, Media &amp; Construction Suite</div>

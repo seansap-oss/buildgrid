@@ -22,6 +22,7 @@ import {
   type CanvasStamp,
   type CanvasPin,
 } from "@/data/museumPilot";
+import { createSmallMeetingRoomTemplate } from "@/data/avDeviceLibrary";
 
 export type ProjectTemplateId =
   | "av-basic"
@@ -85,6 +86,12 @@ export const PROJECT_TEMPLATES: Array<{
   subtitle: string;
   disciplines: string[];
 }> = [
+  {
+    id: "small-meeting-room",
+    title: "Small Meeting Room (Crestron + Cisco + Biamp)",
+    subtitle: "Clean AV signal & control schematic with CAT6, HDMI, USB & Biamp media CAT",
+    disciplines: ["AV", "Video", "Audio", "Control"],
+  },
   {
     id: "av-basic",
     title: "AV Basic (Source → Display + Audio)",
@@ -333,6 +340,10 @@ export function createProjectFromTemplate(input: {
         ports: DEFAULT_NODE_PORTS,
       },
     ];
+  } else if (input.template === "small-meeting-room") {
+    const smr = createSmallMeetingRoomTemplate();
+    nodes = smr.nodes;
+    edges = smr.edges;
   } else if (input.template === "av-basic") {
     nodes = [
       { ...INITIAL_NODES[0], id: "avb-src", label: "HDMI / Media Source", subtitle: "Laptop / Player", layerId: "layer-av-video", x: 140, y: 150, width: 190, height: 95, color: "#1e293b", borderColor: "#22d3ee" },

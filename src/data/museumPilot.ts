@@ -99,6 +99,8 @@ export interface CanvasNode {
   // v0.2+ single-source asset linking & ports
   assetCode?: string;
   roomName?: string;
+  locationTag?: string;
+  rackUnits?: number;
   requiredQty?: number;
   orderedQty?: number;
   receivedQty?: number;
@@ -117,6 +119,7 @@ export interface CanvasEdge {
   label: string;
   color: string;
   cableId?: string;
+  bundleId?: string;
   signalType?: "video" | "audio" | "dante" | "network" | "control" | "power" | "speaker";
   resolution?: "480p" | "720p" | "1080p" | "4K";
   wireStyle?: "orthogonal" | "straight" | "curve" | "arc" | "zigzag" | "coil";

@@ -99,6 +99,8 @@ import { DashboardPanel } from "@/components/studio/DashboardPanel";
 import { MiroPanel } from "@/components/studio/MiroPanel";
 import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
 import { FigJamPanel } from "@/components/studio/FigJamPanel";
+import { SchematicsEditorPanel } from "@/components/studio/SchematicsEditorPanel";
+import { checkPortCompatibility } from "@/data/avDeviceLibrary";
 
 type ToolMode =
   | "select"
@@ -345,6 +347,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showMiroPanel, setShowMiroPanel] = useState(false);
   const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
   const [showFigJamPanel, setShowFigJamPanel] = useState(false);
+  const [showSchematicsEditor, setShowSchematicsEditor] = useState(false);
+  const [cleanCardTheme, setCleanCardTheme] = useState(false);
   const [stamps, setStamps] = useState<CanvasStamp[]>([]);
   const [pins, setPins] = useState<CanvasPin[]>([]);
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
@@ -421,6 +425,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setShowMiroPanel(false);
     setShowPhotopeaPanel(false);
     setShowFigJamPanel(false);
+    setShowSchematicsEditor(false);
     setActiveStampEmoji(null);
     setSkinnyToolbar(false);
     setZoom(1);
@@ -902,6 +907,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         return;
       }
       pushHistory();
+      const compat = checkPortCompatibility(pendingWire.signal, port.signal);
+      if (compat.level === "error") {
+        showToast(`⚠️ ${compat.note}`);
+      } else if (compat.level === "adapter") {
+        showToast(`🟡 ${compat.note}`);
+      } else {
+        showToast(`🟢 ${compat.note}`);
+      }
       const newEdge: CanvasEdge = {
         id: "e-" + Date.now().toString(36),
         from: pendingWire.fromNodeId,
@@ -909,10 +922,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         fromPortId: pendingWire.fromPortId,
         toPortId: port.id,
         layerId: pendingWire.layerId,
-        label: pendingWire.signal.charAt(0).toUpperCase() + pendingWire.signal.slice(1),
-        color: pendingWire.color,
+        label:
+          compat.level === "adapter"
+            ? `${pendingWire.signal.toUpperCase()} (Adapter)`
+            : pendingWire.signal.charAt(0).toUpperCase() + pendingWire.signal.slice(1),
+        color: compat.level === "error" ? "#ef4444" : compat.level === "adapter" ? "#eab308" : pendingWire.color,
         signalType: pendingWire.signal,
         wireStyle: activeWireStyle,
+        endCap: "arrow",
         resolution: pendingWire.signal === "video" ? "1080p" : undefined,
         labelSide: "top",
         cableId: `CBL-${Math.floor(100 + Math.random() * 900)}`,
@@ -1413,6 +1430,13 @@ export default function StudioPage({ params }: { params: { projectId: string } }
               <div className="absolute right-0 top-full mt-1 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
                 <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Apps &amp; Tools</div>
                 <button
+                  onClick={() => { setShowSchematicsEditor((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Schematics Editor (AV Mixing)</span>
+                  <span className={showSchematicsEditor ? "text-emerald-400 font-bold" : "opacity-50"}>{showSchematicsEditor ? "ON" : "Add"}</span>
+                </button>
+                <button
                   onClick={() => { setShowDashboardPanel((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
                 >
@@ -1902,8 +1926,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       top: node.y,
                       width: node.width,
                       height: node.height,
-                      backgroundColor: node.color,
-                      color: node.textColor || "#f8fafc",
+                      backgroundColor: cleanCardTheme ? "#ffffff" : node.color,
+                      color: cleanCardTheme ? "#0f172a" : node.textColor || "#f8fafc",
                       opacity: (node.opacity ?? 1) * (layers.find((l) => l.id === node.layerId)?.opacity ?? 1),
                       mixBlendMode: node.blendMode || layers.find((l) => l.id === node.layerId)?.blendMode || "normal",
                       filter: `brightness(${node.filterBrightness ?? 100}%) contrast(${node.filterContrast ?? 100}%) saturate(${node.filterSaturation ?? 100}%) hue-rotate(${node.filterHue ?? 0}deg) blur(${node.filterBlur ?? 0}px)`,
@@ -1929,7 +1953,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                         node.shape === "diamond"
                           ? "polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%)"
                           : undefined,
-                      borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : node.borderColor || "#475569",
+                      borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : cleanCardTheme ? "#cbd5e1" : node.borderColor || "#475569",
+                      borderLeftWidth: cleanCardTheme ? "6px" : undefined,
+                      borderLeftColor: cleanCardTheme ? node.borderColor || "#2563eb" : undefined,
                     }}
                     className={`absolute p-2.5 border-2 shadow-xl flex flex-col justify-between ${fontClass} ${
                       isLocked ? "cursor-not-allowed" : "cursor-move"
@@ -3031,6 +3057,68 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           );
         })()
       )}
+
+      {/* Schematics Editor (EasySchematic + X-DRAW AV Suite) */}
+      <SchematicsEditorPanel
+        open={showSchematicsEditor}
+        onClose={() => setShowSchematicsEditor(false)}
+        resetSignal={resetSignal}
+        theme={theme}
+        nodes={nodes}
+        edges={edges}
+        cleanCardTheme={cleanCardTheme}
+        onToggleCleanCardTheme={() => setCleanCardTheme((v) => !v)}
+        onDropDevice={(dev) => {
+          pushHistory();
+          const id = "av-" + Date.now().toString(36);
+          setNodes((prev) => [
+            ...prev,
+            {
+              id,
+              label: `${dev.brand} ${dev.model}`,
+              subtitle: `${dev.locationTag} • ${dev.category}`,
+              locationTag: dev.locationTag,
+              rackUnits: dev.rackUnits,
+              type: dev.category === "Mixing & DSP" ? "dsp" : "equipment",
+              shape: "rect",
+              layerId: dev.category === "Video & Broadcast" ? "layer-av-video" : dev.category === "Mixing & DSP" ? "layer-av-audio" : "layer-it",
+              x: 200 + (prev.length % 4) * 55,
+              y: 160 + (prev.length % 3) * 55,
+              width: 220,
+              height: Math.max(104, dev.ports.length * 16 + 44),
+              color: dev.color,
+              borderColor: dev.borderColor,
+              visibleToClient: true,
+              procurementStatus: "Ordered",
+              internalCostINR: dev.internalCostINR,
+              clientPriceINR: dev.clientPriceINR,
+              ports: dev.ports.map((p) => ({ ...p, id: `${id}-${p.id}` })),
+            },
+          ]);
+          setSelectedNodeId(id);
+          logActivity("Audio", `Placed ${dev.brand} ${dev.model}`, dev.locationTag);
+        }}
+        onDropCustomNode={(customNode) => {
+          pushHistory();
+          setNodes((prev) => [...prev, customNode]);
+          setSelectedNodeId(customNode.id);
+          logActivity("Audio", `Built custom ${customNode.label}`, customNode.subtitle);
+        }}
+        onLoadTemplate={(tmplNodes, tmplEdges) => {
+          pushHistory();
+          setNodes(tmplNodes);
+          setEdges(tmplEdges);
+          setCleanCardTheme(true);
+          logActivity("Audio", "Loaded AV Room Template", `${tmplNodes.length} devices, ${tmplEdges.length} cables`);
+        }}
+        onFocusNode={(nodeId) => {
+          const target = nodes.find((n) => n.id === nodeId);
+          if (target) {
+            setSelectedNodeId(target.id);
+            setPan({ x: -target.x + 300, y: -target.y + 200 });
+          }
+        }}
+      />
     </div>
   );
 }
