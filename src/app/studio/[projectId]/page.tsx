@@ -50,12 +50,19 @@ import {
   Stamp,
   FolderOpen,
   Save,
+  Frame as FrameIcon,
+  Play,
+  Pause,
+  Timer,
+  ThumbsUp,
+  ChevronLeft,
 } from "lucide-react";
 import {
   AUTHOR_COLOR_PRESETS,
   CREW_MEMBERS,
   DEFAULT_NODE_PORTS,
   type CanvasEdge,
+  type CanvasFrame,
   type CanvasNode,
   type Checkpoint,
   type CrewMember,
@@ -85,6 +92,7 @@ type ToolMode =
   | "circle"
   | "polygon"
   | "wall"
+  | "frame"
   | "pen"
   | "wire"
   | "stamp"
@@ -227,7 +235,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [nodes, setNodes] = useState<CanvasNode[]>(defaults.nodes);
   const [edges, setEdges] = useState<CanvasEdge[]>(defaults.edges);
   const [penPaths, setPenPaths] = useState<PenPathItem[]>([]);
+  const [frames, setFrames] = useState<CanvasFrame[]>([]);
   const [notes, setNotes] = useState<StickyNote[]>(defaults.notes);
+
+  // Miro Presentation Mode & Workshop Timer
+  const [presenting, setPresenting] = useState(false);
+  const [presentIdx, setPresentIdx] = useState(0);
+  const [timerSec, setTimerSec] = useState(300);
+  const [timerRunning, setTimerRunning] = useState(false);
   const [annotations, setAnnotations] = useState<TextAnnotation[]>(defaults.annotations);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>(defaults.checkpoints);
   const [updates, setUpdates] = useState<TeamUpdate[]>(defaults.updates);
@@ -357,6 +372,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setNodes(stored.nodes);
     setEdges(stored.edges);
     setPenPaths(stored.penPaths || []);
+    setFrames(stored.frames || []);
     setNotes(stored.notes);
     setAnnotations(stored.annotations);
     setCheckpoints(stored.checkpoints);
@@ -374,6 +390,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       nodes,
       edges,
       penPaths,
+      frames,
       notes,
       annotations,
       checkpoints,
@@ -382,7 +399,23 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       snippets,
       updatedAt: new Date().toISOString(),
     });
-  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, notes, annotations, checkpoints, updates, floorPlan, snippets]);
+  }, [hydrated, params.projectId, layers, nodes, edges, penPaths, frames, notes, annotations, checkpoints, updates, floorPlan, snippets]);
+
+  // Workshop Timer Countdown
+  useEffect(() => {
+    if (!timerRunning) return;
+    const id = setInterval(() => {
+      setTimerSec((s) => {
+        if (s <= 1) {
+          setTimerRunning(false);
+          showToast("Workshop Timer Finished!");
+          return 0;
+        }
+        return s - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning]);
 
   // Keyboard shortcuts: Spacebar = Pan, Ctrl+Z = Undo, Ctrl+Shift+Z = Redo, Ctrl+D = Duplicate, Ctrl+O = Open File, Delete = Delete Selected
   useEffect(() => {
@@ -412,6 +445,36 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             setNodes((prev) => [...prev, { ...orig, id, x: orig.x + 28, y: orig.y + 28 }]);
             setSelectedNodeId(id);
           }
+        }
+      } else if (e.key === "Tab" && selectedNodeId) {
+        e.preventDefault();
+        const parent = nodes.find((n) => n.id === selectedNodeId);
+        if (parent) {
+          pushHistory();
+          const newId = "n-br-" + Date.now().toString(36);
+          const child: CanvasNode = {
+            ...JSON.parse(JSON.stringify(parent)),
+            id: newId,
+            label: "New Branch",
+            subtitle: "Mind Map Node",
+            x: parent.x + parent.width + 90,
+            y: parent.y + (edges.filter((ed) => ed.from === parent.id).length % 3) * 85 - 40,
+            votes: 0,
+          };
+          setNodes((prev) => [...prev, child]);
+          setEdges((prev) => [
+            ...prev,
+            {
+              id: "e-br-" + Date.now().toString(36),
+              from: parent.id,
+              to: newId,
+              layerId: parent.layerId,
+              label: "Branch",
+              color: parent.borderColor || "#38bdf8",
+              wireStyle: "curve",
+            },
+          ]);
+          setSelectedNodeId(newId);
         }
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (selectedNodeId) {
@@ -809,6 +872,15 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       return;
     }
 
+    if (tool === "frame") {
+      const id = "fr-" + Date.now().toString(36);
+      setFrames((prev) => [
+        ...prev,
+        { id, title: `Frame ${prev.length + 1}`, x: Math.round(pos.x), y: Math.round(pos.y), width: 440, height: 340, color: "#6366f1" },
+      ]);
+      setTool("select");
+      return;
+    }
     if (tool === "box") return addNode("equipment", "rect", pos);
     if (tool === "dsp") return addNode("dsp", "rect", pos);
     if (tool === "circle") return addNode("zone", "circle", pos);
@@ -1095,6 +1167,38 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <button onClick={() => window.print()} className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1">
             <Printer className="w-3.5 h-3.5" /> PDF
           </button>
+
+          {/* Miro Workshop Timer */}
+          <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-700/70 bg-slate-900/60 text-[11px] font-mono">
+            <Timer className="w-3 h-3 text-amber-400" />
+            <span>{Math.floor(timerSec / 60)}:{String(timerSec % 60).padStart(2, "0")}</span>
+            <button onClick={() => setTimerRunning((r) => !r)} className="p-0.5 hover:text-sky-400" title="Start / Pause Timer">
+              {timerRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            </button>
+            <button onClick={() => { setTimerRunning(false); setTimerSec(300); }} className="text-[9px] opacity-60 hover:opacity-100" title="Reset 5:00">↺</button>
+          </div>
+
+          {/* Miro Presentation Mode */}
+          <button
+            onClick={() => {
+              if (frames.length === 0) {
+                showToast("Add a Frame first using the Frame tool!");
+                return;
+              }
+              const next = !presenting;
+              setPresenting(next);
+              if (next) {
+                setPresentIdx(0);
+                setPan({ x: -frames[0].x + 120, y: -frames[0].y + 80 });
+                setZoom(1);
+              }
+            }}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 ${
+              presenting ? "bg-indigo-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-indigo-500/40"
+            }`}
+          >
+            <Play className="w-3 h-3" /> {presenting ? "Exit Present" : "Present"}
+          </button>
         </div>
 
         {/* Right: Crew + Panel Toggles + Share */}
@@ -1192,6 +1296,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   { id: "circle", label: "Circle", icon: Circle, color: "text-emerald-400" },
                   { id: "polygon", label: "Polygon", icon: Hexagon, color: "text-violet-400" },
                   { id: "wall", label: "Wall/Line", icon: Minus, color: "text-amber-300" },
+                  { id: "frame", label: "Frame", icon: FrameIcon, color: "text-indigo-400" },
                   { id: "pen", label: "Pen / Coil", icon: PenTool, color: "text-pink-400" },
                   { id: "wire", label: "Wire", icon: Cable, color: "text-cyan-400" },
                   { id: "stamp", label: "Clone Stamp", icon: Stamp, color: "text-orange-400" },
@@ -1303,6 +1408,31 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           }}
         >
           <div style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }} className="absolute inset-0 w-[1800px] h-[1100px]">
+            {/* Miro-Style Presentation Frames */}
+            {frames.map((frame) => (
+              <div
+                key={frame.id}
+                style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height, borderColor: frame.color }}
+                className="absolute rounded-2xl border-2 border-dashed bg-slate-900/20 pointer-events-none"
+              >
+                <div className="pointer-events-auto inline-flex items-center gap-2 -mt-7 px-2.5 py-1 rounded-t-lg text-xs font-bold text-white" style={{ backgroundColor: frame.color }}>
+                  <input
+                    value={frame.title}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onChange={(e) => setFrames((prev) => prev.map((f) => (f.id === frame.id ? { ...f, title: e.target.value } : f)))}
+                    className="bg-transparent focus:outline-none w-44"
+                  />
+                  <button
+                    onClick={() => setFrames((prev) => prev.filter((f) => f.id !== frame.id))}
+                    className="opacity-75 hover:opacity-100 text-[10px]"
+                    title="Delete Frame"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            ))}
+
             {/* Floor Plan Underlay */}
             {floorPlan && floorPlan.visible && (
               <div
@@ -1503,6 +1633,19 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       </div>
                     )}
 
+                    {/* Miro Dot-Vote Pill */}
+                    <button
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, votes: (n.votes || 0) + 1 } : n)));
+                      }}
+                      title="Vote on this block / idea"
+                      className="no-print absolute -bottom-2.5 right-3 z-20 px-1.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[10px] font-bold text-amber-300 inline-flex items-center gap-1 hover:scale-110 transition"
+                    >
+                      <ThumbsUp className="w-2.5 h-2.5" /> {node.votes || 0}
+                    </button>
+
                     <BoxMediaAndNote
                       node={node}
                       activeAuthor={activeCrew.name}
@@ -1608,6 +1751,40 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                 </div>
               ))}
           </div>
+
+          {/* Miro Presentation Mode Slide Navigator */}
+          {presenting && frames.length > 0 && (
+            <div className="no-print fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2 rounded-2xl bg-slate-900/95 border border-indigo-500/60 shadow-2xl text-xs">
+              <button
+                onClick={() => {
+                  const prevIdx = Math.max(0, presentIdx - 1);
+                  setPresentIdx(prevIdx);
+                  setPan({ x: -frames[prevIdx].x + 120, y: -frames[prevIdx].y + 80 });
+                }}
+                disabled={presentIdx === 0}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="font-bold text-indigo-300">
+                {frames[presentIdx]?.title} ({presentIdx + 1}/{frames.length})
+              </span>
+              <button
+                onClick={() => {
+                  const nextIdx = Math.min(frames.length - 1, presentIdx + 1);
+                  setPresentIdx(nextIdx);
+                  setPan({ x: -frames[nextIdx].x + 120, y: -frames[nextIdx].y + 80 });
+                }}
+                disabled={presentIdx === frames.length - 1}
+                className="p-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <button onClick={() => setPresenting(false)} className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold">
+                Exit
+              </button>
+            </div>
+          )}
 
           {/* Print-Only Engineering Title Block */}
           <div className="print-only hidden fixed bottom-4 left-4 right-4 border-2 border-slate-800 bg-white text-slate-900 p-3 rounded-lg text-xs justify-between items-center">

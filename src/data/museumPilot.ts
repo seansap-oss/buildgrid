@@ -70,6 +70,7 @@ export interface CanvasNode {
   mediaItems?: MediaAttachment[];
   audioNotes?: AudioNoteItem[];
   boxNote?: BoxStickyNote;
+  votes?: number;
   visibleToClient: boolean;
   procurementStatus: "In Stock" | "Ordered" | "In Transit" | "Installed";
   internalCostINR: number;
@@ -110,6 +111,16 @@ export interface PenPathItem {
   color: string;
   strokeWidth: number;
   layerId: string;
+}
+
+export interface CanvasFrame {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
 }
 
 export interface StickyNote {

@@ -17,6 +17,7 @@ import {
   type FloorPlanState,
   type SnippetTemplate,
   type PenPathItem,
+  type CanvasFrame,
 } from "@/data/museumPilot";
 
 export type ProjectTemplateId =
@@ -62,6 +63,7 @@ export interface StoredWorkspace {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   penPaths?: PenPathItem[];
+  frames?: CanvasFrame[];
   notes: StickyNote[];
   annotations: TextAnnotation[];
   checkpoints: Checkpoint[];
@@ -130,6 +132,36 @@ export const PROJECT_TEMPLATES: Array<{
     title: "Procurement & BOQ",
     subtitle: "Single-source asset registry, internal margins & client portal sync",
     disciplines: ["Sourcing", "Purchasing", "Install"],
+  },
+  {
+    id: "software-sprint",
+    title: "Software Production & Sprint Planning",
+    subtitle: "Miro-style Kanban columns, API/DB architecture flow & team voting",
+    disciplines: ["Software", "Planning", "Sprint"],
+  },
+  {
+    id: "mind-map",
+    title: "Interactive Mind Map & Brainstorm",
+    subtitle: "Central concept with Tab-branching nodes, sticky notes & voting",
+    disciplines: ["Mind Map", "Brainstorm"],
+  },
+  {
+    id: "edu-architecture",
+    title: "Teaching: Architecture Studio & Critique",
+    subtitle: "Frames for Site Analysis, Golden Ratio Concept & Student Peer Review",
+    disciplines: ["Education", "Architecture"],
+  },
+  {
+    id: "edu-graphic-design",
+    title: "Teaching: Graphic Design & Moodboard",
+    subtitle: "Color Theory, Typography, Photo Collage & Critique Frames",
+    disciplines: ["Education", "Graphic Design"],
+  },
+  {
+    id: "edu-history",
+    title: "Teaching: History Visual Timeline",
+    subtitle: "Era Frames, Cause → Effect Connectors, Primary Sources & Class Quiz",
+    disciplines: ["Education", "History"],
   },
   {
     id: "blank",
@@ -245,6 +277,7 @@ export function createProjectFromTemplate(input: {
 
   let nodes: CanvasNode[] = [];
   let edges: CanvasEdge[] = [];
+  let frames: CanvasFrame[] = [];
   let layers: LayerItem[] = INITIAL_LAYERS.map((l) => ({ ...l, visible: true }));
 
   if (input.template === "construction") {
@@ -339,6 +372,43 @@ export function createProjectFromTemplate(input: {
       { id: "e-cs1", from: "cs-tp", to: "cs-proc", layerId: "layer-it", label: "PoE Control", color: "#38bdf8", signalType: "network" },
       { id: "e-cs2", from: "cs-proc", to: "cs-dali", layerId: "layer-lighting", label: "RS-232 String", color: "#facc15", signalType: "control" },
     ];
+  } else if (input.template === "software-sprint") {
+    frames = [
+      { id: "fr-1", title: "1. Sprint Backlog & API Flow", x: 100, y: 80, width: 420, height: 340, color: "#3b82f6" },
+      { id: "fr-2", title: "2. In Progress & DB Schema", x: 560, y: 80, width: 420, height: 340, color: "#10b981" },
+    ];
+    nodes = [
+      { ...INITIAL_NODES[0], id: "sw-api", label: "Next.js API Gateway", subtitle: "Auth + Rate Limit", layerId: "layer-it", x: 140, y: 150, width: 200, height: 95, color: "#1e1b4b", borderColor: "#818cf8", votes: 3 },
+      { ...INITIAL_NODES[1], id: "sw-db", label: "Supabase PostgreSQL", subtitle: "RLS Multi-Tenant", layerId: "layer-it", x: 600, y: 150, width: 210, height: 95, color: "#064e3b", borderColor: "#10b981", votes: 5 },
+    ];
+    edges = [
+      { id: "e-sw1", from: "sw-api", to: "sw-db", layerId: "layer-it", label: "REST / RPC", color: "#38bdf8", wireStyle: "curve" },
+    ];
+  } else if (input.template === "mind-map") {
+    frames = [{ id: "fr-mm", title: "Brainstorm & Mind Map", x: 90, y: 70, width: 880, height: 420, color: "#8b5cf6" }];
+    nodes = [
+      { ...INITIAL_NODES[0], id: "mm-root", label: "Central Concept", subtitle: "Press Tab to Branch", layerId: "layer-av", x: 140, y: 210, width: 190, height: 90, color: "#4c1d95", borderColor: "#a78bfa", votes: 4 },
+      { ...INITIAL_NODES[1], id: "mm-b1", label: "Branch 1: User Flow", subtitle: "Wireframes & UX", layerId: "layer-av-video", x: 460, y: 120, width: 190, height: 85, color: "#172554", borderColor: "#38bdf8", votes: 2 },
+      { ...INITIAL_NODES[2], id: "mm-b2", label: "Branch 2: Tech Stack", subtitle: "API + Storage", layerId: "layer-av-audio", x: 460, y: 300, width: 190, height: 85, color: "#064e3b", borderColor: "#34d399", votes: 3 },
+    ];
+    edges = [
+      { id: "e-mm1", from: "mm-root", to: "mm-b1", layerId: "layer-av-video", label: "Idea 1", color: "#38bdf8", wireStyle: "curve" },
+      { id: "e-mm2", from: "mm-root", to: "mm-b2", layerId: "layer-av-audio", label: "Idea 2", color: "#34d399", wireStyle: "curve" },
+    ];
+  } else if (input.template === "edu-architecture" || input.template === "edu-graphic-design" || input.template === "edu-history") {
+    const isHist = input.template === "edu-history";
+    const isGfx = input.template === "edu-graphic-design";
+    frames = [
+      { id: "fr-e1", title: isHist ? "1. Historical Context & Era" : isGfx ? "1. Moodboard & Color Theory" : "1. Site Analysis & Golden Ratio", x: 100, y: 80, width: 420, height: 350, color: "#f59e0b" },
+      { id: "fr-e2", title: isHist ? "2. Cause → Effect & Class Quiz" : isGfx ? "2. Typography & Layout Critique" : "2. Floor Plan & Peer Critique", x: 560, y: 80, width: 420, height: 350, color: "#0ea5e9" },
+    ];
+    nodes = [
+      { ...INITIAL_NODES[0], id: "edu-1", label: isHist ? "1789: Key Turning Point" : isGfx ? "Primary Palette & Grid" : "Site Massing & Sun Path", subtitle: "Teacher Prompt • Vote Below", layerId: "layer-av", x: 140, y: 150, width: 220, height: 100, color: "#422006", borderColor: "#f59e0b", votes: 6 },
+      { ...INITIAL_NODES[1], id: "edu-2", label: isHist ? "Long-Term Impact" : isGfx ? "Student Critique Board" : "Studio Review & Pin-Up", subtitle: "Add Sticky Notes & Videos", layerId: "layer-av-video", x: 600, y: 150, width: 220, height: 100, color: "#172554", borderColor: "#38bdf8", votes: 4 },
+    ];
+    edges = [
+      { id: "e-edu1", from: "edu-1", to: "edu-2", layerId: "layer-av", label: isHist ? "Led To →" : "Critique →", color: "#fbbf24", wireStyle: "curve" },
+    ];
   } else if (input.template === "av-smart") {
     nodes = INITIAL_NODES;
     edges = INITIAL_EDGES;
@@ -363,6 +433,7 @@ export function createProjectFromTemplate(input: {
     layers,
     nodes,
     edges,
+    frames,
     notes: [],
     annotations: [],
     checkpoints: [
