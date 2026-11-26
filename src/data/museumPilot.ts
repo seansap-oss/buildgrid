@@ -71,6 +71,8 @@ export interface CanvasNode {
   audioNotes?: AudioNoteItem[];
   boxNote?: BoxStickyNote;
   votes?: number;
+  floorLevel?: string;
+  extrudeHeight?: number;
   visibleToClient: boolean;
   procurementStatus: "In Stock" | "Ordered" | "In Transit" | "Installed";
   internalCostINR: number;

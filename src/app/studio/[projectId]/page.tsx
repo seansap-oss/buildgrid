@@ -56,6 +56,7 @@ import {
   Timer,
   ThumbsUp,
   ChevronLeft,
+  LayoutGrid,
 } from "lucide-react";
 import {
   AUTHOR_COLOR_PRESETS,
@@ -85,6 +86,8 @@ import { CheckpointDiffModal } from "@/components/studio/CheckpointDiffModal";
 import { FloorPlanModal } from "@/components/studio/FloorPlanModal";
 import { VideoExportModal } from "@/components/studio/VideoExportModal";
 import { HelpLessonsModal } from "@/components/studio/HelpLessonsModal";
+import { SlackPanel } from "@/components/studio/SlackPanel";
+import { GridDraft3DPanel } from "@/components/studio/GridDraft3DPanel";
 
 type ToolMode =
   | "select"
@@ -272,10 +275,16 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [qcResolution, setQcResolution] = useState<NonNullable<CanvasEdge["resolution"]>>("1080p");
   const [qcLabel, setQcLabel] = useState("Video Line");
 
-  // Floating Photoshop-style panel visibility
+  // Floating Photoshop-style panel visibility & Productivity Apps
   const [showToolbar, setShowToolbar] = useState(true);
   const [showLayersPanel, setShowLayersPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showAppsMenu, setShowAppsMenu] = useState(false);
+  const [showSlackPanel, setShowSlackPanel] = useState(false);
+  const [showGridDraftPanel, setShowGridDraftPanel] = useState(false);
+  const [levels, setLevels] = useState<string[]>(["All Levels", "Ground Floor", "First Floor"]);
+  const [activeLevel, setActiveLevel] = useState("All Levels");
+  const [extrudedView, setExtrudedView] = useState(false);
   const [rightTab, setRightTab] = useState<"checkpoints" | "snippets" | "asset">("checkpoints");
   const [avExpanded, setAvExpanded] = useState(true);
 
@@ -1219,6 +1228,57 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <button onClick={() => setShowToolbar((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Tools</button>
           <button onClick={() => setShowLayersPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Layers</button>
           <button onClick={() => setShowRightPanel((v) => !v)} className="px-1.5 py-1 rounded border border-slate-700 text-[10px]">Panels</button>
+          {/* Productivity Toolbox (+ Apps) */}
+          <div className="relative">
+            <button
+              onClick={() => setShowAppsMenu((v) => !v)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-purple-600 hover:bg-purple-500 text-white inline-flex items-center gap-1"
+              title="Open Productivity Toolbox (Slack, GridDraft 3D, Photoshop, Miro)"
+            >
+              <LayoutGrid className="w-3.5 h-3.5" /> + Apps
+            </button>
+            {showAppsMenu && (
+              <div className="absolute right-0 top-full mt-1 w-60 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
+                <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Toolbox</div>
+                <button
+                  onClick={() => { setShowSlackPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>CrewPulse (Slack Hub)</span>
+                  <span className={showSlackPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showSlackPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowGridDraftPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>GridDraft 3D (Floor &amp; Furniture)</span>
+                  <span className={showGridDraftPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showGridDraftPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowToolbar((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Photoshop / CAD Toolbar</span>
+                  <span className={showToolbar ? "text-emerald-400 font-bold" : "opacity-50"}>{showToolbar ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowLayersPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Discipline Layers</span>
+                  <span className={showLayersPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showLayersPanel ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { setShowRightPanel((v) => !v); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                >
+                  <span>Checkpoints &amp; Inspector</span>
+                  <span className={showRightPanel ? "text-emerald-400 font-bold" : "opacity-50"}>{showRightPanel ? "ON" : "Add"}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <Link href="/c/museum-8f3k9a" className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-600 hover:bg-blue-500 text-white">
             Share
           </Link>
@@ -1546,7 +1606,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
 
             {/* Nodes with Highlight, Multi-Handle Resize & Auto-Scaling Text */}
             {nodes
-              .filter((n) => visibleLayerIds.has(n.layerId))
+              .filter((n) => visibleLayerIds.has(n.layerId) && (activeLevel === "All Levels" || !n.floorLevel || n.floorLevel === activeLevel))
               .map((node) => {
                 const isLocked = lockedLayerIds.has(node.layerId);
                 const isSelected = selectedNodeId === node.id;
@@ -1589,6 +1649,9 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       opacity: node.opacity ?? 1,
                       mixBlendMode: node.blendMode || "normal",
                       transform: node.rotation ? `rotate(${node.rotation}deg)` : undefined,
+                      boxShadow: extrudedView
+                        ? `${Math.round((node.extrudeHeight || 12) * 0.6)}px ${Math.round(node.extrudeHeight || 12)}px 0px rgba(15,23,42,0.85)`
+                        : undefined,
                       borderRadius: node.shape === "circle" ? "9999px" : "12px",
                       borderColor: isAddedDiff ? "#22c55e" : isSelected ? "#38bdf8" : node.borderColor || "#475569",
                     }}
@@ -2007,6 +2070,68 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       <CheckpointDiffModal checkpoint={cherryPickCp} currentNodes={nodes} currentEdges={edges} currentNotes={notes} onClose={() => setCherryPickCp(null)} onStealNode={(node) => { pushHistory(); setNodes((prev) => [...prev, { ...node, id: "n-steal-" + Date.now().toString(36), x: node.x + 30, y: node.y + 30 }]); }} onStealEdge={(edge) => { pushHistory(); setEdges((prev) => [...prev, { ...edge, id: "e-steal-" + Date.now().toString(36) }]); }} onStealNote={(note) => { pushHistory(); setNotes((prev) => [...prev, { ...note, id: "sn-steal-" + Date.now().toString(36), x: note.x + 25, y: note.y + 25 }]); }} />
       <VideoExportModal open={showVideoExport} onClose={() => setShowVideoExport(false)} />
       <HelpLessonsModal open={showHelpModal} onClose={() => setShowHelpModal(false)} />
+
+      {/* Floating Slack Hub (CrewPulse) */}
+      <SlackPanel
+        open={showSlackPanel}
+        onClose={() => setShowSlackPanel(false)}
+        theme={theme}
+        activeCrew={activeCrew}
+        nodes={nodes}
+        onFocusNode={(nodeId) => {
+          const target = nodes.find((n) => n.id === nodeId);
+          if (target) {
+            setSelectedNodeId(target.id);
+            setPan({ x: -target.x + 300, y: -target.y + 200 });
+          }
+        }}
+      />
+
+      {/* Floating GridDraft 3D (SketchUp-style Floor Plan, Levels & Furniture) */}
+      <GridDraft3DPanel
+        open={showGridDraftPanel}
+        onClose={() => setShowGridDraftPanel(false)}
+        theme={theme}
+        levels={levels}
+        activeLevel={activeLevel}
+        extrudedView={extrudedView}
+        onSelectLevel={setActiveLevel}
+        onAddLevel={() => {
+          const next = `Level ${levels.length}`;
+          setLevels((prev) => [...prev, next]);
+          setActiveLevel(next);
+        }}
+        onToggleExtrudedView={() => setExtrudedView((v) => !v)}
+        onAddItem={(preset) => {
+          pushHistory();
+          const id = "gd-" + Date.now().toString(36);
+          setNodes((prev) => [
+            ...prev,
+            {
+              id,
+              label: preset.label,
+              subtitle: `${activeLevel === "All Levels" ? "Ground Floor" : activeLevel} • ${preset.subtitle}`,
+              type: "zone",
+              shape: preset.shape,
+              layerId: "layer-av",
+              floorLevel: activeLevel === "All Levels" ? "Ground Floor" : activeLevel,
+              extrudeHeight: preset.extrudeHeight,
+              x: 240 + (prev.length % 4) * 40,
+              y: 180 + (prev.length % 3) * 40,
+              width: preset.width,
+              height: preset.height,
+              color: preset.color,
+              borderColor: preset.borderColor,
+              visibleToClient: true,
+              procurementStatus: "In Stock",
+              internalCostINR: 0,
+              clientPriceINR: 0,
+              ports: DEFAULT_NODE_PORTS.map((p) => ({ ...p, id: `${id}-${p.id}` })),
+            },
+          ]);
+          setSelectedNodeId(id);
+        }}
+      />
     </div>
   );
 }
