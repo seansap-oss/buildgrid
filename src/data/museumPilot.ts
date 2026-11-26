@@ -17,23 +17,64 @@ export interface NodePort {
   color: string;
 }
 
+export interface BoxChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface BoxStickyNote {
+  status: "unread" | "opened" | "done";
+  author: string;
+  updatedAt: string;
+  items: BoxChecklistItem[];
+}
+
+export interface AudioNoteItem {
+  id: string;
+  url: string;
+  transcript: string;
+  createdAt: string;
+  author: string;
+}
+
+export interface MediaAttachment {
+  id: string;
+  kind: "image" | "audio" | "video" | "pdf";
+  name: string;
+  url: string;
+}
+
 export interface CanvasNode {
   id: string;
   label: string;
   subtitle: string;
   type: "equipment" | "dsp" | "zone";
+  shape?: "rect" | "circle" | "polygon" | "wall" | "image" | "text";
   layerId: string;
   x: number;
   y: number;
   width: number;
   height: number;
+  rotation?: number;
+  opacity?: number;
+  blendMode?: "normal" | "multiply" | "screen" | "overlay";
+  fontFamily?: "sans" | "mono" | "serif" | "blueprint";
+  textColor?: string;
   color: string;
   borderColor?: string;
+  imageUrl?: string;
+  videoUrl?: string;
+  pdfUrl?: string;
+  pdfName?: string;
+  mediaItems?: MediaAttachment[];
+  audioNotes?: AudioNoteItem[];
+  boxNote?: BoxStickyNote;
   visibleToClient: boolean;
   procurementStatus: "In Stock" | "Ordered" | "In Transit" | "Installed";
   internalCostINR: number;
   clientPriceINR: number;
-  // v0.2 single-source asset linking & ports
+  // v0.2+ single-source asset linking & ports
   assetCode?: string;
   roomName?: string;
   requiredQty?: number;
@@ -54,7 +95,11 @@ export interface CanvasEdge {
   label: string;
   color: string;
   cableId?: string;
-  signalType?: "video" | "audio" | "dante" | "network" | "control" | "power";
+  signalType?: "video" | "audio" | "dante" | "network" | "control" | "power" | "speaker";
+  resolution?: "480p" | "720p" | "1080p" | "4K";
+  labelSide?: "left" | "right" | "top" | "bottom";
+  labelOffsetX?: number;
+  labelOffsetY?: number;
 }
 
 export interface StickyNote {
@@ -74,6 +119,7 @@ export interface TextAnnotation {
   x: number;
   y: number;
   color: string;
+  fontFamily?: "sans" | "mono" | "serif" | "blueprint";
   layerId: string;
 }
 
@@ -175,8 +221,9 @@ export const INITIAL_NODES: CanvasNode[] = [
     label: "DSP Mixer XR18",
     subtitle: "Illustrative • Room 01 Rack",
     type: "dsp",
+    shape: "rect",
     layerId: "layer-av-audio",
-    x: 110,
+    x: 130,
     y: 140,
     width: 210,
     height: 118,
@@ -193,6 +240,15 @@ export const INITIAL_NODES: CanvasNode[] = [
     receivedQty: 0,
     sourcingStatus: "Approved",
     installStatus: "Rough-In",
+    boxNote: {
+      status: "unread",
+      author: "Alex",
+      updatedAt: "2m ago",
+      items: [
+        { id: "bi-1", text: "Trim Mic Ch 1-4 gain to -6dB", done: false },
+        { id: "bi-2", text: "Verify Dante primary clock sync", done: true },
+      ],
+    },
     ports: [
       { id: "dsp-out-v1", name: "V1", side: "right", signal: "video", color: "#22d3ee" },
       { id: "dsp-out-a1", name: "A1", side: "right", signal: "audio", color: "#34d399" },
@@ -206,8 +262,9 @@ export const INITIAL_NODES: CanvasNode[] = [
     label: "AV-over-IP Matrix",
     subtitle: "Illustrative • VLAN 20 Video",
     type: "equipment",
+    shape: "rect",
     layerId: "layer-av-video",
-    x: 470,
+    x: 490,
     y: 120,
     width: 220,
     height: 118,
@@ -224,6 +281,12 @@ export const INITIAL_NODES: CanvasNode[] = [
     receivedQty: 0,
     sourcingStatus: "Approved",
     installStatus: "Not Ready",
+    boxNote: {
+      status: "opened",
+      author: "Priya",
+      updatedAt: "15m ago",
+      items: [{ id: "bi-3", text: "Confirm IGMP snooping on VLAN 20", done: false }],
+    },
     ports: [
       { id: "mtx-in-v1", name: "V-IN", side: "left", signal: "video", color: "#22d3ee" },
       { id: "mtx-in-a1", name: "A-IN", side: "left", signal: "audio", color: "#34d399" },
@@ -235,8 +298,9 @@ export const INITIAL_NODES: CanvasNode[] = [
     label: "Dante Stagebox",
     subtitle: "Illustrative • Room 06 Events",
     type: "equipment",
+    shape: "rect",
     layerId: "layer-av-dante",
-    x: 295,
+    x: 310,
     y: 330,
     width: 205,
     height: 105,
@@ -253,6 +317,12 @@ export const INITIAL_NODES: CanvasNode[] = [
     receivedQty: 2,
     sourcingStatus: "Approved",
     installStatus: "Tested",
+    boxNote: {
+      status: "done",
+      author: "Alex",
+      updatedAt: "1h ago",
+      items: [{ id: "bi-4", text: "Bench test 16x8 routing", done: true }],
+    },
     ports: [
       { id: "dnt-in-v", name: "V-IN", side: "left", signal: "video", color: "#22d3ee" },
       { id: "dnt-in-d", name: "D-IN", side: "top", signal: "dante", color: "#fb923c" },
@@ -263,8 +333,9 @@ export const INITIAL_NODES: CanvasNode[] = [
     label: "DALI-2 Lighting Gateway",
     subtitle: "Illustrative • Galleries 01–06",
     type: "equipment",
+    shape: "rect",
     layerId: "layer-lighting",
-    x: 590,
+    x: 610,
     y: 330,
     width: 220,
     height: 105,
@@ -281,9 +352,7 @@ export const INITIAL_NODES: CanvasNode[] = [
     receivedQty: 0,
     sourcingStatus: "Quoted",
     installStatus: "Not Ready",
-    ports: [
-      { id: "dal-in-ctrl", name: "DMX/DALI", side: "top", signal: "control", color: "#facc15" },
-    ],
+    ports: [{ id: "dal-in-ctrl", name: "DMX/DALI", side: "top", signal: "control", color: "#facc15" }],
   },
 ];
 
@@ -358,8 +427,8 @@ export const INITIAL_NOTES: StickyNote[] = [
     bgColor: "#2563eb",
     textColor: "#ffffff",
     text: "Done 1hr Dante routing",
-    x: 110,
-    y: 42,
+    x: 130,
+    y: 44,
   },
   {
     id: "sn2",
@@ -368,7 +437,7 @@ export const INITIAL_NOTES: StickyNote[] = [
     bgColor: "#f8fafc",
     textColor: "#0f172a",
     text: "Check PoE budget",
-    x: 590,
+    x: 610,
     y: 255,
   },
 ];
@@ -443,6 +512,7 @@ export const INITIAL_SNIPPETS: SnippetTemplate[] = [
         label: "Dante Stagebox 16x8",
         subtitle: "Snippet • Stage / Room",
         type: "equipment",
+        shape: "rect",
         layerId: "layer-av-dante",
         x: 0,
         y: 0,
@@ -460,6 +530,7 @@ export const INITIAL_SNIPPETS: SnippetTemplate[] = [
         label: "PoE+ Managed Switch",
         subtitle: "Snippet • VLAN 30 Dante",
         type: "equipment",
+        shape: "rect",
         layerId: "layer-it",
         x: 260,
         y: 0,
@@ -494,6 +565,7 @@ export const INITIAL_SNIPPETS: SnippetTemplate[] = [
         label: "DALI-2 Zone Controller",
         subtitle: "Snippet • Gallery Lighting",
         type: "equipment",
+        shape: "rect",
         layerId: "layer-lighting",
         x: 0,
         y: 0,
