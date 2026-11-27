@@ -41,7 +41,7 @@ interface SchematicsStudioProps {
 }
 
 function SchematicsCanvasInner({ onSendToMainCanvas, onClose }: SchematicsStudioProps) {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const workerRef = useRef<Worker | null>(null);
   const reqCounter = useRef(0);
 
@@ -359,6 +359,13 @@ function SchematicsCanvasInner({ onSendToMainCanvas, onClose }: SchematicsStudio
         onToggleLeft={() => setLeftOpen((v) => !v)}
         rightOpen={rightOpen}
         onToggleRight={() => setRightOpen((v) => !v)}
+        onResetLayout={() => {
+          setLeftOpen(true);
+          setRightOpen(true);
+          updateViewOptions({ showMinimap: true });
+          fitView({ duration: 250 });
+          setToast("Layout reset (0 objects deleted)");
+        }}
         onSendToBuildGrid={
           onSendToMainCanvas
             ? () => {
@@ -386,7 +393,7 @@ function SchematicsCanvasInner({ onSendToMainCanvas, onClose }: SchematicsStudio
 
         {activePage.kind === "schematic" ? (
           <div
-            className={`flex-1 relative h-full ${viewOptions.darkCanvas ? "bg-[#0b1120]" : "bg-slate-100"}`}
+            className={`flex-1 relative h-full ${viewOptions.darkCanvas ? "bg-[#323946]" : "bg-slate-100"}`}
             onDrop={handleDrop}
             onDragOver={(e) => {
               e.preventDefault();
@@ -458,6 +465,9 @@ function SchematicsCanvasInner({ onSendToMainCanvas, onClose }: SchematicsStudio
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
               connectionMode={ConnectionMode.Loose}
+              nodesDraggable
+              nodesConnectable
+              elementsSelectable
               snapToGrid
               snapGrid={[20, 20]}
               fitView
@@ -466,17 +476,17 @@ function SchematicsCanvasInner({ onSendToMainCanvas, onClose }: SchematicsStudio
               proOptions={{ hideAttribution: true }}
             >
               <Background
-                variant={BackgroundVariant.Lines}
-                gap={20}
-                size={1}
-                color={viewOptions.darkCanvas ? "#1e293b" : "#e2e8f0"}
+                variant={BackgroundVariant.Dots}
+                gap={22}
+                size={1.4}
+                color={viewOptions.darkCanvas ? "#64748b" : "#cbd5e1"}
               />
-              <Controls className="!bg-slate-900 !border-slate-700 !text-slate-200" />
+              <Controls className="!bg-[#181f2c] !border-slate-600 !text-slate-200" />
               {viewOptions.showMinimap && (
                 <MiniMap
-                  className="!bg-slate-900 !border !border-slate-700 !rounded-xl"
-                  maskColor="rgba(11, 17, 32, 0.72)"
-                  nodeColor={(n) => (n.data?.accentColor as string) || "#38bdf8"}
+                  className="!bg-[#94a3b8]/60 !border !border-slate-300/70 !rounded"
+                  maskColor="rgba(24, 31, 44, 0.55)"
+                  nodeColor={(n) => (n.data?.accentColor as string) || "#181f2c"}
                 />
               )}
             </ReactFlow>

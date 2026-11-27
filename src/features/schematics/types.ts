@@ -55,17 +55,13 @@ export interface SchematicNodeData extends Record<string, unknown> {
   owned?: boolean;
   accentColor?: string;
   ports?: PortDef[];
-  // For room
   roomWidth?: number;
   roomHeight?: number;
-  // For note
   noteText?: string;
   noteColor?: string;
-  // For shape
   shapeKind?: ShapeKind;
   shapeWidth?: number;
   shapeHeight?: number;
-  // Cross-page tracking
   templateId?: string;
 }
 
@@ -109,10 +105,11 @@ export interface RackPlacement {
   label: string;
   brand: string;
   model: string;
-  uStart: number; // 1-indexed from bottom
+  uStart: number;
   uHeight: number;
   powerWatts: number;
   color: string;
+  isAccessory?: boolean;
 }
 
 export interface RackDefinition {
@@ -179,4 +176,19 @@ export interface ViewOptions {
   hiddenSignals: Record<string, boolean>;
   pinnedSignals: Record<string, boolean>;
   signalLineStyles: Record<string, LineStyle>;
+}
+
+export interface SchematicPreferences {
+  lengthUnit: "ft" | "m";
+  snapToGrid: boolean;
+  gridSize: 10 | 20 | 40;
+  portCompatibility: "warn" | "strict" | "off";
+  cableIdDigits: 2 | 3 | 4;
+}
+
+export interface SystemTemplateMeta {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge: string;
 }

@@ -77,16 +77,13 @@ export function RoutedWireEdge({
               position: "absolute",
               transform: `translate(-50%, -50%) translate(${midpoint.x}px, ${midpoint.y}px)`,
               pointerEvents: "all",
-              borderColor: `${color}88`,
+              borderColor: color,
             }}
-            className={`px-1.5 py-0.5 rounded-md border text-[9px] font-mono font-bold shadow-md whitespace-nowrap ${
-              viewOptions.darkCanvas
-                ? "bg-slate-950/95 text-slate-100"
-                : "bg-white/95 text-slate-900"
-            } ${selected ? "ring-1 ring-sky-400" : ""}`}
+            className={`px-2 py-0.5 rounded border-[1.5px] text-[10px] font-mono font-extrabold shadow-md whitespace-nowrap bg-white text-[#0f172a] ${
+              selected ? "ring-2 ring-sky-400" : ""
+            }`}
           >
-            <span className="inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle" style={{ backgroundColor: color }} />
-            {badgeText}
+            {data?.cableId || badgeText}
           </div>
         </EdgeLabelRenderer>
       )}

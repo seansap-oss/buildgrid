@@ -1,12 +1,15 @@
 import type { Edge, Node } from "@xyflow/react";
+import { EXTRA_DEVICE_TEMPLATES } from "./catalogDevicesExtra";
 import type {
   DeviceTemplate,
   PatchBayDefinition,
   RackDefinition,
   SchematicEdgeData,
   SchematicNodeData,
+  SchematicPreferences,
   ShowInfo,
   SignalTypeDef,
+  SystemTemplateMeta,
   ViewOptions,
 } from "./types";
 
@@ -107,8 +110,7 @@ export const DEFAULT_SIGNAL_COLORS: Record<string, string> = Object.fromEntries(
   SIGNAL_TYPES.map((s) => [s.id, s.defaultColor])
 );
 
-export const DEVICE_TEMPLATES: DeviceTemplate[] = [
-  // Switchers & Matrices
+const CORE_TEMPLATES: DeviceTemplate[] = [
   {
     id: "bmd-atem-constellation",
     brand: "Blackmagic Design",
@@ -186,7 +188,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "UPS AC", direction: "in", signalId: "ups-backup", connector: "IEC" },
     ],
   },
-  // Audio DSP & Consoles
   {
     id: "qsc-core-110f",
     brand: "QSC",
@@ -255,7 +256,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "DUAL AC", direction: "in", signalId: "ups-backup", connector: "IEC" },
     ],
   },
-  // Mics, Amps & Speakers
   {
     id: "shure-mxa920",
     brand: "Shure",
@@ -309,9 +309,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
     rackUnits: 0,
     powerWatts: 0,
     locationTag: "CEILING",
-    ports: [
-      { id: "spk-in", name: "70V/100V IN", direction: "in", signalId: "speaker-hi", connector: "Terminal" },
-    ],
+    ports: [{ id: "spk-in", name: "70V/100V IN", direction: "in", signalId: "speaker-hi", connector: "Terminal" }],
   },
   {
     id: "l-acoustics-x8",
@@ -321,11 +319,8 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
     rackUnits: 0,
     powerWatts: 0,
     locationTag: "STAGE FOH",
-    ports: [
-      { id: "nl4-in", name: "NL4 SPK IN", direction: "in", signalId: "speaker-lo", connector: "speakON" },
-    ],
+    ports: [{ id: "nl4-in", name: "NL4 SPK IN", direction: "in", signalId: "speaker-lo", connector: "speakON" }],
   },
-  // Cameras & Sources
   {
     id: "sony-brc-am7",
     brand: "Sony",
@@ -371,7 +366,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "gpio", name: "GPIO TRIG", direction: "bi", signalId: "gpio", connector: "DB9" },
     ],
   },
-  // Displays, Projectors & LED
   {
     id: "sony-fw-85bz40l",
     brand: "Sony",
@@ -422,7 +416,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "AC MAINS", direction: "in", signalId: "ac-mains", connector: "IEC" },
     ],
   },
-  // Network & IT
   {
     id: "netgear-m4300-24x",
     brand: "NETGEAR AV",
@@ -457,7 +450,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "UPS AC", direction: "in", signalId: "ups-backup", connector: "IEC" },
     ],
   },
-  // Control & Lighting
   {
     id: "crestron-cp4n",
     brand: "Crestron",
@@ -484,9 +476,7 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
     rackUnits: 0,
     powerWatts: 13,
     locationTag: "TABLE / WALL",
-    ports: [
-      { id: "poe", name: "PoE+ CTRL", direction: "bi", signalId: "poe-plus", connector: "RJ45" },
-    ],
+    ports: [{ id: "poe", name: "PoE+ CTRL", direction: "bi", signalId: "poe-plus", connector: "RJ45" }],
   },
   {
     id: "etc-ion-xe",
@@ -519,7 +509,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "AC IN", direction: "in", signalId: "ac-mains", connector: "IEC" },
     ],
   },
-  // Recording, Sync & Converters
   {
     id: "aja-fs-hdr",
     brand: "AJA",
@@ -568,7 +557,6 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
       { id: "pwr", name: "AC IN", direction: "in", signalId: "ac-mains", connector: "IEC" },
     ],
   },
-  // Power & PDUs
   {
     id: "furman-cn2400s",
     brand: "Furman",
@@ -603,9 +591,20 @@ export const DEVICE_TEMPLATES: DeviceTemplate[] = [
   },
 ];
 
+export const DEVICE_TEMPLATES: DeviceTemplate[] = [...CORE_TEMPLATES, ...EXTRA_DEVICE_TEMPLATES];
+
 export const DEVICE_CATEGORIES: string[] = Array.from(
   new Set(DEVICE_TEMPLATES.map((d) => d.category))
 );
+
+export const SYSTEM_TEMPLATES: SystemTemplateMeta[] = [
+  { id: "demo-production", title: "Production Control Room + Stage", subtitle: "ATEM 2M/E, Q-SYS Core 110f, NETGEAR AV, Sony PTZ & Barco 4K", badge: "Default" },
+  { id: "boardroom-mtr", title: "Corporate Boardroom / Teams Room", subtitle: "Biamp TesiraFORTÉ, Shure MXA920, ClickShare CX-50, Sony 85\" & Crestron", badge: "AV/UC" },
+  { id: "live-dante-stage", title: "Live Concert / Dante Stage & FOH", subtitle: "Allen & Heath SQ-6 + CDM48, Shure AD4Q, L-Acoustics LA4X & Clear-Com", badge: "Live Audio" },
+  { id: "broadcast-control", title: "Broadcast Truck / Studio Control", subtitle: "Ross Ultrix FR2, URSA Fiber CCU, Evertz SPG, HyperDeck 4K & Riedel", badge: "Broadcast" },
+  { id: "worship-av-lighting", title: "House of Worship AV + Lighting", subtitle: "NovaStar MX40 Pro LED Wall, Panasonic PTZ, X32 Rack & ETC Ion Xe", badge: "HOW" },
+  { id: "lecture-capture", title: "Higher-Ed Lecture Hall & Streaming", subtitle: "Extron IN1808, Epiphan Pearl-2, Epson 20K Laser & Q-SYS Core 8 Flex", badge: "Edu" },
+];
 
 export const DEFAULT_SHOW_INFO: ShowInfo = {
   showProject: "BuildGrid Broadcast & AV Production",
@@ -643,6 +642,192 @@ export const DEFAULT_VIEW_OPTIONS: ViewOptions = {
   signalLineStyles: {},
 };
 
+export const DEFAULT_PREFERENCES: SchematicPreferences = {
+  lengthUnit: "ft",
+  snapToGrid: true,
+  gridSize: 20,
+  portCompatibility: "warn",
+  cableIdDigits: 3,
+};
+
+export function checkSignalCompatibility(srcSignalId: string, tgtSignalId: string): {
+  ok: boolean;
+  reason?: string;
+} {
+  if (srcSignalId === tgtSignalId) return { ok: true };
+  const sCat = SIGNAL_MAP[srcSignalId]?.category;
+  const tCat = SIGNAL_MAP[tgtSignalId]?.category;
+  if (!sCat || !tCat) return { ok: true };
+
+  if ((sCat === "Power" && tCat !== "Power") || (tCat === "Power" && sCat !== "Power")) {
+    return { ok: false, reason: `Incompatible signal categories: ${SIGNAL_MAP[srcSignalId].label} ↔ ${SIGNAL_MAP[tgtSignalId].label}` };
+  }
+  if ((srcSignalId.startsWith("speaker-") && tCat === "Video") || (tgtSignalId.startsWith("speaker-") && sCat === "Video")) {
+    return { ok: false, reason: `Speaker output cannot feed ${SIGNAL_MAP[tgtSignalId].label}` };
+  }
+  return { ok: true };
+}
+
+function nodeFromTpl(
+  id: string,
+  tplId: string,
+  x: number,
+  y: number,
+  labelOverride?: string,
+  accentOverride?: string,
+  ip?: string
+): Node<SchematicNodeData> {
+  const tpl = DEVICE_TEMPLATES.find((d) => d.id === tplId) || DEVICE_TEMPLATES[0];
+  const firstSig = tpl.ports[0]?.signalId || "eth-1g";
+  return {
+    id,
+    type: "deviceNode",
+    position: { x, y },
+    data: {
+      kind: "device",
+      templateId: tpl.id,
+      label: labelOverride || tpl.model,
+      brand: tpl.brand,
+      model: tpl.model,
+      category: tpl.category,
+      locationTag: tpl.locationTag,
+      rackUnits: tpl.rackUnits,
+      powerWatts: tpl.powerWatts,
+      ipAddress: ip,
+      owned: true,
+      accentColor: accentOverride || SIGNAL_MAP[firstSig]?.defaultColor || "#38bdf8",
+      ports: tpl.ports.map((p) => ({ ...p })),
+    },
+  };
+}
+
+function makeWire(
+  id: string,
+  source: string,
+  srcPortIdx: number,
+  target: string,
+  tgtPortIdx: number,
+  cableId: string,
+  signalId: string,
+  label: string,
+  lengthFt = 25,
+  adapterNote?: string
+): Edge<SchematicEdgeData> {
+  return {
+    id,
+    type: "routedWire",
+    source,
+    sourceHandle: `${source}-p${srcPortIdx}`,
+    target,
+    targetHandle: `${target}-p${tgtPortIdx}`,
+    data: { cableId, signalId, label, lengthFt, adapterNote },
+  };
+}
+
+export function buildSystemTemplate(templateId: string): {
+  title: string;
+  nodes: Node<SchematicNodeData>[];
+  edges: Edge<SchematicEdgeData>[];
+  racks: RackDefinition[];
+  patchBays: PatchBayDefinition[];
+} {
+  if (templateId === "boardroom-mtr") {
+    const nodes: Node<SchematicNodeData>[] = [
+      {
+        id: "rm-board",
+        type: "roomNode",
+        position: { x: 40, y: 40 },
+        style: { width: 1180, height: 600, zIndex: -1 },
+        data: { kind: "room", label: "EXECUTIVE BOARDROOM — TEAMS MTR", roomWidth: 1180, roomHeight: 600, accentColor: "#38bdf8" },
+      },
+      nodeFromTpl("d-mxa", "shure-mxa920", 80, 90, "Ceiling Array Mic", "#34d399", "10.10.2.10"),
+      nodeFromTpl("d-cx50", "barco-clickshare-cx50", 80, 320, "ClickShare CX-50", "#22d3ee", "10.20.2.11"),
+      nodeFromTpl("d-biamp", "biamp-tesira-fortex", 450, 90, "TesiraFORTÉ X 400", "#10b981", "10.10.2.20"),
+      nodeFromTpl("d-sw", "netgear-m4250-26g4f", 450, 320, "M4250 AV PoE++ Sw", "#818cf8", "10.20.0.2"),
+      nodeFromTpl("d-cp4n", "crestron-cp4n", 830, 90, "Crestron CP4N Ctrl", "#fb923c", "10.30.0.5"),
+      nodeFromTpl("d-disp", "sony-fw-85bz40l", 830, 320, "BRAVIA 85\" Display", "#06b6d4", "10.20.2.50"),
+    ];
+    const edges: Edge<SchematicEdgeData>[] = [
+      { id: "be-1", type: "routedWire", source: "d-mxa", sourceHandle: "dante-poe", target: "d-biamp", targetHandle: "dante-1", data: { cableId: "D-001", signalId: "dante", label: "MIC DANTE", lengthFt: 35 } },
+      { id: "be-2", type: "routedWire", source: "d-cx50", sourceHandle: "barco-clickshare-cx50-p3", target: "d-disp", targetHandle: "hdmi-1", data: { cableId: "H-001", signalId: "hdmi-20", label: "BYOM 4K", lengthFt: 25 } },
+      { id: "be-3", type: "routedWire", source: "d-biamp", sourceHandle: "poe-1", target: "d-sw", targetHandle: "netgear-m4250-26g4f-p1", data: { cableId: "POE-001", signalId: "poe-plus", label: "DSP AVB/PoE", lengthFt: 10 } },
+      { id: "be-4", type: "routedWire", source: "d-cp4n", sourceHandle: "lan", target: "d-sw", targetHandle: "netgear-m4250-26g4f-p1", data: { cableId: "E-001", signalId: "eth-1g", label: "CTRL LAN", lengthFt: 10 } },
+      { id: "be-5", type: "routedWire", source: "d-cp4n", sourceHandle: "com-1", target: "d-disp", targetHandle: "rs232", data: { cableId: "C-001", signalId: "rs232", label: "DISP POWER", lengthFt: 25, adapterNote: "Phoenix → 3.5mm" } },
+    ];
+    return { title: "Corporate Boardroom / Teams Room", nodes, edges, racks: createDemoSchematicGraph().racks, patchBays: createDemoSchematicGraph().patchBays };
+  }
+
+  if (templateId === "live-dante-stage") {
+    const nodes: Node<SchematicNodeData>[] = [
+      { id: "rm-stage", type: "roomNode", position: { x: 40, y: 40 }, style: { width: 520, height: 560, zIndex: -1 }, data: { kind: "room", label: "STAGE & RF RACK", roomWidth: 520, roomHeight: 560, accentColor: "#34d399" } },
+      { id: "rm-foh", type: "roomNode", position: { x: 620, y: 40 }, style: { width: 560, height: 560, zIndex: -1 }, data: { kind: "room", label: "FOH MIX & PA RACK", roomWidth: 560, roomHeight: 560, accentColor: "#f59e0b" } },
+      nodeFromTpl("d-ad4q", "shure-ad4q", 80, 95, "Axient Digital AD4Q", "#f472b6", "10.10.5.11"),
+      nodeFromTpl("d-cdm", "allenheath-dlive-cdm48", 80, 340, "dLive CDM48 MixRack", "#34d399", "10.10.5.20"),
+      nodeFromTpl("d-sq6", "allenheath-sq6", 660, 95, "FOH Console SQ-6", "#10b981", "10.10.5.30"),
+      nodeFromTpl("d-lum", "luminex-gigacore-16i", 660, 340, "Luminex GigaCore 16i", "#818cf8", "10.10.0.1"),
+      nodeFromTpl("d-la4x", "l-acoustics-la4x", 920, 340, "L-Acoustics LA4X", "#f59e0b", "10.10.5.40"),
+    ];
+    const edges: Edge<SchematicEdgeData>[] = [
+      makeWire("le-1", "d-ad4q", 2, "d-lum", 2, "D-001", "dante", "RF DANTE", 15),
+      makeWire("le-2", "d-cdm", 3, "d-lum", 2, "D-002", "dante", "STAGEBOX DANTE", 120),
+      makeWire("le-3", "d-sq6", 3, "d-lum", 2, "D-003", "dante", "FOH DANTE", 12),
+      makeWire("le-4", "d-sq6", 5, "d-la4x", 2, "A-001", "analog-line", "PA L/R FEED", 10),
+    ];
+    return { title: "Live Concert / Dante Stage & FOH", nodes, edges, racks: createDemoSchematicGraph().racks, patchBays: createDemoSchematicGraph().patchBays };
+  }
+
+  if (templateId === "broadcast-control") {
+    const nodes: Node<SchematicNodeData>[] = [
+      nodeFromTpl("d-ursa", "bmd-ursa-broadcast-g2", 60, 80, "Studio Cam 1 (URSA G2)", "#38bdf8"),
+      nodeFromTpl("d-ccu", "bmd-camera-fiber-conv", 430, 80, "Studio Fiber CCU", "#f0abfc", "10.20.3.10"),
+      nodeFromTpl("d-ultrix", "ross-ultrix-fr2", 800, 80, "Ross Ultrix FR2 Core", "#0ea5e9", "10.20.3.1"),
+      nodeFromTpl("d-spg", "evertz-5700msc", 430, 360, "Evertz 5700MSC SPG", "#facc15", "10.20.3.5"),
+      nodeFromTpl("d-hd", "bmd-hyperdeck-4k", 800, 360, "HyperDeck 4K Pro", "#6366f1", "10.20.3.30"),
+    ];
+    const edges: Edge<SchematicEdgeData>[] = [
+      makeWire("br-1", "d-ursa", 1, "d-ccu", 1, "FV-001", "fiber-video", "SMPTE FIBER", 250),
+      makeWire("br-2", "d-ccu", 6, "d-ultrix", 1, "V-001", "12g-sdi", "CAM 1 12G", 10),
+      makeWire("br-3", "d-spg", 2, "d-ultrix", 5, "GL-001", "genlock", "TRI-LEVEL REF", 8),
+      makeWire("br-4", "d-ultrix", 6, "d-hd", 1, "V-002", "12g-sdi", "PGM REC", 10),
+    ];
+    return { title: "Broadcast Studio & Replay", nodes, edges, racks: createDemoSchematicGraph().racks, patchBays: createDemoSchematicGraph().patchBays };
+  }
+
+  if (templateId === "worship-av-lighting") {
+    const nodes: Node<SchematicNodeData>[] = [
+      nodeFromTpl("d-cam", "panasonic-ue160", 60, 80, "Sanctuary PTZ", "#38bdf8", "10.20.1.50"),
+      nodeFromTpl("d-sw", "roland-v160hd", 420, 80, "Roland V-160HD", "#06b6d4", "10.20.1.10"),
+      nodeFromTpl("d-nova", "novastar-mx40-pro", 800, 80, "NovaStar MX40 LED", "#c084fc", "10.20.1.80"),
+      nodeFromTpl("d-ion", "etc-ion-xe", 420, 360, "ETC Ion Xe Lighting", "#ec4899", "10.40.1.10"),
+      nodeFromTpl("d-dmx", "etc-response-mk2", 800, 360, "ETC Response DMX", "#f472b6", "10.40.1.20"),
+    ];
+    const edges: Edge<SchematicEdgeData>[] = [
+      { id: "hw-1", type: "routedWire", source: "d-cam", sourceHandle: "sdi-12g", target: "d-sw", targetHandle: "roland-v160hd-p1", data: { cableId: "V-001", signalId: "3g-sdi", label: "PTZ CAM 1", lengthFt: 90, adapterNote: "12G → 3G" } },
+      { id: "hw-2", type: "routedWire", source: "d-sw", sourceHandle: "roland-v160hd-p5", target: "d-nova", targetHandle: "sdi-in", data: { cableId: "V-002", signalId: "3g-sdi", label: "IMAG LED", lengthFt: 20 } },
+      { id: "hw-3", type: "routedWire", source: "d-ion", sourceHandle: "sacn", target: "d-dmx", targetHandle: "etc-response-mk2-p1", data: { cableId: "SACN-001", signalId: "sacn-artnet", label: "UNIV 1-4", lengthFt: 65 } },
+    ];
+    return { title: "House of Worship AV + Lighting", nodes, edges, racks: createDemoSchematicGraph().racks, patchBays: createDemoSchematicGraph().patchBays };
+  }
+
+  if (templateId === "lecture-capture") {
+    const nodes: Node<SchematicNodeData>[] = [
+      nodeFromTpl("d-in1808", "extron-in1808", 80, 90, "Extron IN1808 Switcher", "#2dd4bf", "10.50.1.10"),
+      nodeFromTpl("d-qsc8", "qsc-core-8-flex", 80, 340, "Q-SYS Core 8 Flex", "#34d399", "10.50.1.20"),
+      nodeFromTpl("d-pearl", "epiphan-pearl-2", 480, 90, "Epiphan Pearl-2 Capture", "#38bdf8", "10.50.1.30"),
+      nodeFromTpl("d-proj", "epson-eb-pu2220b", 480, 340, "Epson 20K Laser Proj", "#c084fc", "10.50.1.40"),
+    ];
+    const edges: Edge<SchematicEdgeData>[] = [
+      makeWire("lc-1", "d-in1808", 6, "d-pearl", 3, "H-001", "hdmi-20", "LECTERN CONTENT", 15),
+      makeWire("lc-2", "d-in1808", 7, "d-proj", 3, "HDBT-001", "hdbaset", "PROJECTOR FEED", 60),
+      makeWire("lc-3", "d-qsc8", 5, "d-pearl", 3, "A-001", "analog-line", "PGM AUDIO REC", 12),
+    ];
+    return { title: "Higher-Ed Lecture Hall & Streaming", nodes, edges, racks: createDemoSchematicGraph().racks, patchBays: createDemoSchematicGraph().patchBays };
+  }
+
+  const demo = createDemoSchematicGraph();
+  return { title: "BuildGrid Production Schematic", ...demo };
+}
+
 export function createDemoSchematicGraph(): {
   nodes: Node<SchematicNodeData>[];
   edges: Edge<SchematicEdgeData>[];
@@ -676,125 +861,15 @@ export function createDemoSchematicGraph(): {
         accentColor: "#a855f7",
       },
     },
+    nodeFromTpl("dev-cam", "sony-brc-am7", 920, 95, "Stage PTZ Camera 1", "#38bdf8"),
+    nodeFromTpl("dev-atem", "bmd-atem-constellation", 85, 95, "ATEM 2M/E Production Switcher", "#0ea5e9", "10.20.1.15"),
+    nodeFromTpl("dev-switch", "netgear-m4300-24x", 465, 95, "AV Core Switch (VLAN 10/20)", "#818cf8", "10.20.0.1"),
+    nodeFromTpl("dev-qsc", "qsc-core-110f", 85, 390, "Q-SYS Core 110f DSP", "#34d399", "10.10.1.20"),
     {
-      id: "dev-cam",
-      type: "deviceNode",
-      position: { x: 920, y: 95 },
-      data: {
-        kind: "device",
-        templateId: "sony-brc-am7",
-        label: "Stage PTZ Camera 1",
-        brand: "Sony",
-        model: "BRC-AM7 4K PTZ Camera",
-        category: "Cameras & Sources",
-        locationTag: "STAGE WALL",
-        rackUnits: 0,
-        powerWatts: 28,
-        owned: true,
-        accentColor: "#38bdf8",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "sony-brc-am7")!.ports,
-      },
+      ...nodeFromTpl("dev-amp", "qsc-spa4-60", 465, 390, "CX-Q 4K4 Network Amp", "#f59e0b", "10.10.1.40"),
+      data: { ...nodeFromTpl("dev-amp", "qsc-spa4-60", 465, 390, "CX-Q 4K4 Network Amp", "#f59e0b", "10.10.1.40").data, owned: false },
     },
-    {
-      id: "dev-atem",
-      type: "deviceNode",
-      position: { x: 85, y: 95 },
-      data: {
-        kind: "device",
-        templateId: "bmd-atem-constellation",
-        label: "ATEM 2M/E Production Switcher",
-        brand: "Blackmagic Design",
-        model: "ATEM Constellation 2M/E",
-        category: "Switchers & Matrices",
-        locationTag: "MAIN RACK",
-        rackUnits: 2,
-        powerWatts: 110,
-        ipAddress: "10.20.1.15",
-        owned: true,
-        accentColor: "#0ea5e9",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "bmd-atem-constellation")!.ports,
-      },
-    },
-    {
-      id: "dev-switch",
-      type: "deviceNode",
-      position: { x: 465, y: 95 },
-      data: {
-        kind: "device",
-        templateId: "netgear-m4300-24x",
-        label: "AV Core Switch (VLAN 10/20)",
-        brand: "NETGEAR AV",
-        model: "M4300-24X24F AV Switch",
-        category: "Network & IT",
-        locationTag: "CORE RACK",
-        rackUnits: 1,
-        powerWatts: 145,
-        ipAddress: "10.20.0.1",
-        owned: true,
-        accentColor: "#818cf8",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "netgear-m4300-24x")!.ports,
-      },
-    },
-    {
-      id: "dev-qsc",
-      type: "deviceNode",
-      position: { x: 85, y: 390 },
-      data: {
-        kind: "device",
-        templateId: "qsc-core-110f",
-        label: "Q-SYS Core 110f DSP",
-        brand: "QSC",
-        model: "Q-SYS Core 110f v2",
-        category: "Audio & DSP",
-        locationTag: "MAIN RACK",
-        rackUnits: 1,
-        powerWatts: 60,
-        ipAddress: "10.10.1.20",
-        owned: true,
-        accentColor: "#34d399",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "qsc-core-110f")!.ports,
-      },
-    },
-    {
-      id: "dev-amp",
-      type: "deviceNode",
-      position: { x: 465, y: 390 },
-      data: {
-        kind: "device",
-        templateId: "qsc-spa4-60",
-        label: "CX-Q 4K4 Network Amp",
-        brand: "QSC",
-        model: "CX-Q 4K4 Network Amp",
-        category: "Amplifiers & Speakers",
-        locationTag: "MAIN RACK",
-        rackUnits: 2,
-        powerWatts: 450,
-        ipAddress: "10.10.1.40",
-        owned: false,
-        accentColor: "#f59e0b",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "qsc-spa4-60")!.ports,
-      },
-    },
-    {
-      id: "dev-disp",
-      type: "deviceNode",
-      position: { x: 920, y: 390 },
-      data: {
-        kind: "device",
-        templateId: "barco-udm-4k22",
-        label: "Main Laser Projector",
-        brand: "Barco",
-        model: "UDM-4K22 Laser Projector",
-        category: "Displays & LED",
-        locationTag: "CEILING RIG",
-        rackUnits: 0,
-        powerWatts: 1350,
-        ipAddress: "10.20.2.55",
-        owned: true,
-        accentColor: "#c084fc",
-        ports: DEVICE_TEMPLATES.find((d) => d.id === "barco-udm-4k22")!.ports,
-      },
-    },
+    nodeFromTpl("dev-disp", "barco-udm-4k22", 920, 390, "Main Laser Projector", "#c084fc", "10.20.2.55"),
     {
       id: "note-1",
       type: "noteNode",
@@ -816,14 +891,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "sdi-out",
       target: "dev-atem",
       targetHandle: "sdi-in-1",
-      data: {
-        cableId: "V-001",
-        signalId: "12g-sdi",
-        label: "CAM 1 PGM",
-        lengthFt: 75,
-        sourcePortName: "12G-SDI OUT",
-        targetPortName: "SDI IN 1",
-      },
+      data: { cableId: "V-001", signalId: "12g-sdi", label: "CAM 1 PGM", lengthFt: 75, sourcePortName: "12G-SDI OUT", targetPortName: "SDI IN 1" },
     },
     {
       id: "e-atem-proj",
@@ -832,14 +900,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "pgm-out",
       target: "dev-disp",
       targetHandle: "sdi-in",
-      data: {
-        cableId: "V-002",
-        signalId: "12g-sdi",
-        label: "PGM FEED",
-        lengthFt: 85,
-        sourcePortName: "PGM OUT",
-        targetPortName: "12G-SDI IN",
-      },
+      data: { cableId: "V-002", signalId: "12g-sdi", label: "PGM FEED", lengthFt: 85, sourcePortName: "PGM OUT", targetPortName: "12G-SDI IN" },
     },
     {
       id: "e-atem-sw",
@@ -848,14 +909,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "ctrl-lan",
       target: "dev-switch",
       targetHandle: "p1",
-      data: {
-        cableId: "E-001",
-        signalId: "eth-1g",
-        label: "ATEM CTRL",
-        lengthFt: 12,
-        sourcePortName: "ATEM CTRL",
-        targetPortName: "PORT 1-8 PoE+",
-      },
+      data: { cableId: "E-001", signalId: "eth-1g", label: "ATEM CTRL", lengthFt: 12, sourcePortName: "ATEM CTRL", targetPortName: "PORT 1-8 PoE+" },
     },
     {
       id: "e-cam-sw",
@@ -864,14 +918,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "poe-ndi",
       target: "dev-switch",
       targetHandle: "ndi-vlan",
-      data: {
-        cableId: "NDI-001",
-        signalId: "ndi-hx",
-        label: "CAM NDI/PoE",
-        lengthFt: 75,
-        sourcePortName: "PoE++ / NDI",
-        targetPortName: "VLAN 20 VIDEO",
-      },
+      data: { cableId: "NDI-001", signalId: "ndi-hx", label: "CAM NDI/PoE", lengthFt: 75, sourcePortName: "PoE++ / NDI", targetPortName: "VLAN 20 VIDEO" },
     },
     {
       id: "e-qsc-sw",
@@ -880,14 +927,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "dante-b",
       target: "dev-switch",
       targetHandle: "dante-vlan",
-      data: {
-        cableId: "D-001",
-        signalId: "dante",
-        label: "DANTE PRI",
-        lengthFt: 10,
-        sourcePortName: "LAN B (DANTE)",
-        targetPortName: "VLAN 10 DANTE",
-      },
+      data: { cableId: "D-001", signalId: "dante", label: "DANTE PRI", lengthFt: 10, sourcePortName: "LAN B (DANTE)", targetPortName: "VLAN 10 DANTE" },
     },
     {
       id: "e-qsc-amp",
@@ -896,14 +936,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "qlan-a",
       target: "dev-amp",
       targetHandle: "qlan-in",
-      data: {
-        cableId: "QL-001",
-        signalId: "qsys-qlan",
-        label: "Q-LAN AUDIO",
-        lengthFt: 8,
-        sourcePortName: "LAN A (Q-LAN)",
-        targetPortName: "Q-LAN / AES67",
-      },
+      data: { cableId: "QL-001", signalId: "qsys-qlan", label: "Q-LAN AUDIO", lengthFt: 8, sourcePortName: "LAN A (Q-LAN)", targetPortName: "Q-LAN / AES67" },
     },
     {
       id: "e-disp-sw",
@@ -912,14 +945,7 @@ export function createDemoSchematicGraph(): {
       sourceHandle: "p1",
       target: "dev-disp",
       targetHandle: "lan",
-      data: {
-        cableId: "E-002",
-        signalId: "eth-1g",
-        label: "PULSE CTRL",
-        lengthFt: 85,
-        sourcePortName: "PORT 1-8 PoE+",
-        targetPortName: "PULSE LAN",
-      },
+      data: { cableId: "E-002", signalId: "eth-1g", label: "PULSE CTRL", lengthFt: 85, sourcePortName: "PORT 1-8 PoE+", targetPortName: "PULSE LAN" },
     },
   ];
 
@@ -930,50 +956,10 @@ export function createDemoSchematicGraph(): {
       name: "Rack A — Main Control (42U)",
       totalU: 42,
       placements: [
-        {
-          instanceId: "rp-1",
-          nodeId: "dev-switch",
-          label: "AV Core Switch (VLAN 10/20)",
-          brand: "NETGEAR AV",
-          model: "M4300-24X24F AV Switch",
-          uStart: 38,
-          uHeight: 1,
-          powerWatts: 145,
-          color: "#818cf8",
-        },
-        {
-          instanceId: "rp-2",
-          nodeId: "dev-atem",
-          label: "ATEM 2M/E Production Switcher",
-          brand: "Blackmagic Design",
-          model: "ATEM Constellation 2M/E",
-          uStart: 34,
-          uHeight: 2,
-          powerWatts: 110,
-          color: "#0ea5e9",
-        },
-        {
-          instanceId: "rp-3",
-          nodeId: "dev-qsc",
-          label: "Q-SYS Core 110f DSP",
-          brand: "QSC",
-          model: "Q-SYS Core 110f v2",
-          uStart: 31,
-          uHeight: 1,
-          powerWatts: 60,
-          color: "#34d399",
-        },
-        {
-          instanceId: "rp-4",
-          nodeId: "dev-amp",
-          label: "CX-Q 4K4 Network Amp",
-          brand: "QSC",
-          model: "CX-Q 4K4 Network Amp",
-          uStart: 22,
-          uHeight: 2,
-          powerWatts: 450,
-          color: "#f59e0b",
-        },
+        { instanceId: "rp-1", nodeId: "dev-switch", label: "AV Core Switch (VLAN 10/20)", brand: "NETGEAR AV", model: "M4300-24X24F AV Switch", uStart: 38, uHeight: 1, powerWatts: 145, color: "#818cf8" },
+        { instanceId: "rp-2", nodeId: "dev-atem", label: "ATEM 2M/E Production Switcher", brand: "Blackmagic Design", model: "ATEM Constellation 2M/E", uStart: 34, uHeight: 2, powerWatts: 110, color: "#0ea5e9" },
+        { instanceId: "rp-3", nodeId: "dev-qsc", label: "Q-SYS Core 110f DSP", brand: "QSC", model: "Q-SYS Core 110f v2", uStart: 31, uHeight: 1, powerWatts: 60, color: "#34d399" },
+        { instanceId: "rp-4", nodeId: "dev-amp", label: "CX-Q 4K4 Network Amp", brand: "QSC", model: "CX-Q 4K4 Network Amp", uStart: 22, uHeight: 2, powerWatts: 450, color: "#f59e0b" },
       ],
     },
   ];
@@ -986,37 +972,9 @@ export function createDemoSchematicGraph(): {
       bays: 24,
       signalId: "12g-sdi",
       jacks: Array.from({ length: 24 }, (_, idx) => {
-        if (idx === 0) {
-          return {
-            index: 1,
-            label: "CAM 1 -> ATEM IN 1",
-            deviceLabel: "Stage PTZ Camera 1",
-            portName: "12G-SDI OUT",
-            cableId: "V-001",
-            signalId: "12g-sdi",
-            normalMode: "Half-Normal",
-          };
-        }
-        if (idx === 1) {
-          return {
-            index: 2,
-            label: "ATEM PGM -> PROJ",
-            deviceLabel: "ATEM 2M/E Production Switcher",
-            portName: "PGM OUT",
-            cableId: "V-002",
-            signalId: "12g-sdi",
-            normalMode: "Half-Normal",
-          };
-        }
-        return {
-          index: idx + 1,
-          label: `SPARE SDI ${idx + 1}`,
-          deviceLabel: "Unassigned",
-          portName: "-",
-          cableId: "",
-          signalId: "12g-sdi",
-          normalMode: "Thru",
-        };
+        if (idx === 0) return { index: 1, label: "CAM 1 -> ATEM IN 1", deviceLabel: "Stage PTZ Camera 1", portName: "12G-SDI OUT", cableId: "V-001", signalId: "12g-sdi", normalMode: "Half-Normal" };
+        if (idx === 1) return { index: 2, label: "ATEM PGM -> PROJ", deviceLabel: "ATEM 2M/E Production Switcher", portName: "PGM OUT", cableId: "V-002", signalId: "12g-sdi", normalMode: "Half-Normal" };
+        return { index: idx + 1, label: `SPARE SDI ${idx + 1}`, deviceLabel: "Unassigned", portName: "-", cableId: "", signalId: "12g-sdi", normalMode: "Thru" };
       }),
     },
   ];

@@ -54,6 +54,7 @@ interface TopMenuBarProps {
   onToggleLeft: () => void;
   rightOpen: boolean;
   onToggleRight: () => void;
+  onResetLayout?: () => void;
   onSendToBuildGrid?: () => void;
   onClose?: () => void;
 }
@@ -73,6 +74,7 @@ export function TopMenuBar({
   onToggleLeft,
   rightOpen,
   onToggleRight,
+  onResetLayout,
   onSendToBuildGrid,
   onClose,
 }: TopMenuBarProps) {
@@ -207,6 +209,7 @@ export function TopMenuBar({
               { label: `${viewOptions.showMinimap ? "✓ " : ""}Minimap`, action: () => updateViewOptions({ showMinimap: !viewOptions.showMinimap }) },
               { label: `${viewOptions.autoRouteEdges ? "✓ " : ""}Auto-Route Edges (A*)`, action: () => updateViewOptions({ autoRouteEdges: !viewOptions.autoRouteEdges }) },
               { label: `${viewOptions.debugEdges ? "✓ " : ""}Debug Edges`, shortcut: "Ctrl+B", action: () => updateViewOptions({ debugEdges: !viewOptions.debugEdges }) },
+              ...(onResetLayout ? [{ label: "Reset Layout (Non-Destructive)", divider: true, action: onResetLayout }] : []),
             ])}
             {menuBtn("export", "Export", [
               { label: "Export PNG Image", action: () => onExportFormat("png") },
@@ -292,6 +295,16 @@ export function TopMenuBar({
           >
             <PanelRight className="w-3.5 h-3.5" />
           </button>
+
+          {onResetLayout && (
+            <button
+              onClick={onResetLayout}
+              className="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10.5px] font-semibold text-slate-200"
+              title="Reset panel layout & fit view without deleting any devices or cables"
+            >
+              Reset Layout
+            </button>
+          )}
 
           {onSendToBuildGrid && (
             <button
