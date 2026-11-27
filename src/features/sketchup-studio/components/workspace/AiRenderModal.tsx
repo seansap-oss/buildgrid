@@ -91,8 +91,14 @@ export function AiRenderModal() {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-4xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden text-slate-900">
+    <div
+      onClick={() => setShow(false)}
+      className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-4xl max-h-[90vh] flex flex-col bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden text-slate-900"
+      >
         <div className="px-5 py-3.5 bg-gradient-to-r from-[#0063A3] to-indigo-700 text-white flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold">
             <Sparkles className="w-4 h-4" />

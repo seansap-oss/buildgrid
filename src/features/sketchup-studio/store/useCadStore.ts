@@ -749,19 +749,53 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
 
     const meta = s.lastCommandMeta;
     const targetId = meta?.entityId || s.selectedIds[0];
-    const target = s.entities.find((e) => e.id === targetId);
-    if (!target) return false;
+    let target = s.entities.find((e) => e.id === targetId);
 
-    // 2-value dimensions (e.g. 4000,3000 or 4, 3)
+    // 2-value dimensions (e.g. 4000,3000 or 4, 3): resize active object OR spawn new Rectangle if Rect tool active
     if (trimmed.includes(",") || trimmed.includes("x")) {
       const parts = trimmed.split(/[,x]/).map((p) => parseVcbNumber(p, s.units));
       if (parts[0] && parts[1]) {
+        const w = Math.abs(parts[0]);
+        const d = Math.abs(parts[1]);
+        if (!target || (s.activeTool === "rect" && meta?.type !== "rect")) {
+          const newId = `ent-rect-${Date.now().toString(36)}`;
+          s.addEntity(
+            {
+              id: newId,
+              name: "Planar Rectangle",
+              kind: "face",
+              primitive: "box",
+              position: [0, 0.03, 0],
+              rotation: [0, 0, 0],
+              scale: [1, 1, 1],
+              width: w,
+              depth: d,
+              height: 0.06,
+              materialId: "mat-white",
+              color: "#f8fafc",
+              opacity: 1,
+              castShadow: true,
+              receiveShadow: true,
+              tagId: "tag-arch",
+              visible: true,
+            },
+            true
+          );
+          set({
+            lastCommandMeta: { type: "rect", entityId: newId },
+            statusMessage: `Created ${formatLength(w, s.units)} × ${formatLength(d, s.units)} Rectangle`,
+            vcbValue: trimmed,
+          });
+          return true;
+        }
         s.pushUndo();
-        s.updateEntity(target.id, { width: Math.abs(parts[0]), depth: Math.abs(parts[1]) });
-        set({ statusMessage: `VCB applied: ${formatLength(Math.abs(parts[0]), s.units)} × ${formatLength(Math.abs(parts[1]), s.units)}`, vcbValue: trimmed });
+        s.updateEntity(target.id, { width: w, depth: d });
+        set({ statusMessage: `VCB applied: ${formatLength(w, s.units)} × ${formatLength(d, s.units)}`, vcbValue: trimmed });
         return true;
       }
     }
+
+    if (!target) return false;
 
     const val = parseVcbNumber(trimmed, s.units);
     if (val === null) return false;
