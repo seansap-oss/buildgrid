@@ -99,8 +99,7 @@ import { DashboardPanel } from "@/components/studio/DashboardPanel";
 import { MiroPanel } from "@/components/studio/MiroPanel";
 import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
 import { FigJamPanel } from "@/components/studio/FigJamPanel";
-import { SchematicsEditorPanel } from "@/components/studio/SchematicsEditorPanel";
-import { SchematicsEditorModal } from "@/components/studio/SchematicsEditorModal";
+import { SchematicsStudio } from "@/features/schematics/SchematicsStudio";
 import { DrawUpStudioEmbed } from "@/features/sketchup-studio";
 import { checkPortCompatibility, readSchematicClipboard } from "@/data/avDeviceLibrary";
 
@@ -349,7 +348,6 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showMiroPanel, setShowMiroPanel] = useState(false);
   const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
   const [showFigJamPanel, setShowFigJamPanel] = useState(false);
-  const [showSchematicsEditor, setShowSchematicsEditor] = useState(false);
   const [showSchematicsModal, setShowSchematicsModal] = useState(false);
   const [showDrawUpModal, setShowDrawUpModal] = useState(false);
   const [cleanCardTheme, setCleanCardTheme] = useState(false);
@@ -429,7 +427,6 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setShowMiroPanel(false);
     setShowPhotopeaPanel(false);
     setShowFigJamPanel(false);
-    setShowSchematicsEditor(false);
     setShowSchematicsModal(false);
     setShowDrawUpModal(false);
     setActiveStampEmoji(null);
@@ -1513,16 +1510,17 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   onClick={() => { setShowSchematicsModal(true); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/30 flex items-center justify-between text-sky-200 font-semibold"
                 >
-                  <span>Schematics Editor (Pop-Up)</span>
+                  <span>Schematics Studio</span>
                   <span className="text-sky-400 font-bold">Open</span>
                 </button>
-                <button
-                  onClick={() => { setShowSchematicsEditor((v) => !v); setShowAppsMenu(false); }}
-                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
+                <Link
+                  href="/schematics"
+                  onClick={() => setShowAppsMenu(false)}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between text-sky-300"
                 >
-                  <span>Schematics Quick Dock</span>
-                  <span className={showSchematicsEditor ? "text-emerald-400 font-bold" : "opacity-50"}>{showSchematicsEditor ? "ON" : "Add"}</span>
-                </button>
+                  <span>Schematics Full Page</span>
+                  <span className="text-[10px] opacity-70">/schematics</span>
+                </Link>
                 <button
                   onClick={() => { pasteSchematicsFromClipboard(); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between text-emerald-300"
@@ -2016,6 +2014,8 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                       setEditingNodeId(node.id);
                     }}
                     style={{
+                      touchAction: "none",
+                      userSelect: "none",
                       left: node.x,
                       top: node.y,
                       width: node.width,
@@ -2516,7 +2516,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             </div>
             <div className="text-right">
               <div className="font-bold">Revision: {activeRevision}</div>
-              <div>{new Date().toLocaleDateString()}</div>
+              <div>{hydrated ? new Date().toLocaleDateString() : ""}</div>
             </div>
           </div>
         </div>
@@ -2526,7 +2526,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           <FloatingPanel
             title="Studio Panels"
             icon={<GitBranch className="w-3.5 h-3.5 text-sky-400" />}
-            defaultX={typeof window !== "undefined" ? Math.max(300, window.innerWidth - 335) : 920}
+            defaultX={920}
             defaultY={28}
             defaultW={315}
             defaultH={640}
@@ -3152,79 +3152,19 @@ export default function StudioPage({ params }: { params: { projectId: string } }
         })()
       )}
 
-      {/* Schematics Editor (EasySchematic + X-DRAW AV Suite) */}
-      <SchematicsEditorPanel
-        open={showSchematicsEditor}
-        onClose={() => setShowSchematicsEditor(false)}
-        resetSignal={resetSignal}
-        theme={theme}
-        nodes={nodes}
-        edges={edges}
-        cleanCardTheme={cleanCardTheme}
-        onToggleCleanCardTheme={() => setCleanCardTheme((v) => !v)}
-        onDropDevice={(dev) => {
-          pushHistory();
-          const id = "av-" + Date.now().toString(36);
-          setNodes((prev) => [
-            ...prev,
-            {
-              id,
-              label: `${dev.brand} ${dev.model}`,
-              subtitle: `${dev.locationTag} • ${dev.category}`,
-              locationTag: dev.locationTag,
-              rackUnits: dev.rackUnits,
-              type: ["MIXING CONSOLES", "AUDIO", "PROCESSORS"].includes(dev.category) ? "dsp" : "equipment",
-              shape: "rect",
-              layerId: ["SOURCES", "SWITCHERS", "DISPLAYS", "PROJECTION", "RECORDING", "CODECS", "LED VIDEO"].includes(dev.category)
-                ? "layer-av-video"
-                : ["MIXING CONSOLES", "AUDIO", "PROCESSORS", "MICROPHONES", "SPEAKERS", "AMPLIFIERS"].includes(dev.category)
-                  ? "layer-av-audio"
-                  : "layer-it",
-              x: 200 + (prev.length % 4) * 55,
-              y: 160 + (prev.length % 3) * 55,
-              width: 220,
-              height: Math.max(104, dev.ports.length * 16 + 44),
-              color: dev.color,
-              borderColor: dev.borderColor,
-              visibleToClient: true,
-              procurementStatus: "Ordered",
-              internalCostINR: dev.internalCostINR,
-              clientPriceINR: dev.clientPriceINR,
-              ports: dev.ports.map((p) => ({ ...p, id: `${id}-${p.id}` })),
-            },
-          ]);
-          setSelectedNodeId(id);
-          logActivity("Audio", `Placed ${dev.brand} ${dev.model}`, dev.locationTag);
-        }}
-        onDropCustomNode={(customNode) => {
-          pushHistory();
-          setNodes((prev) => [...prev, customNode]);
-          setSelectedNodeId(customNode.id);
-          logActivity("Audio", `Built custom ${customNode.label}`, customNode.subtitle);
-        }}
-        onLoadTemplate={(tmplNodes, tmplEdges) => {
-          pushHistory();
-          setNodes(tmplNodes);
-          setEdges(tmplEdges);
-          setCleanCardTheme(true);
-          logActivity("Audio", "Loaded AV Room Template", `${tmplNodes.length} devices, ${tmplEdges.length} cables`);
-        }}
-        onFocusNode={(nodeId) => {
-          const target = nodes.find((n) => n.id === nodeId);
-          if (target) {
-            setSelectedNodeId(target.id);
-            setPan({ x: -target.x + 300, y: -target.y + 200 });
-          }
-        }}
-      />
-
-      <SchematicsEditorModal
-        open={showSchematicsModal}
-        onClose={() => setShowSchematicsModal(false)}
-        onSendToMainCanvas={(copiedNodes, copiedEdges) => {
-          importSchematicsToCanvas(copiedNodes, copiedEdges, "Schematics Editor");
-        }}
-      />
+      {/* BuildGrid Schematics Studio (Full Workspace) */}
+      {showSchematicsModal && (
+        <div className="fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm p-2 md:p-3 flex items-center justify-center">
+          <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-sky-500/40 bg-[#0b1120]">
+            <SchematicsStudio
+              onClose={() => setShowSchematicsModal(false)}
+              onSendToMainCanvas={(copiedNodes, copiedEdges) => {
+                importSchematicsToCanvas(copiedNodes, copiedEdges, "Schematics Studio");
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {showDrawUpModal && (
         <div className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm p-2 md:p-4 flex items-center justify-center">

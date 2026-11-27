@@ -7,6 +7,24 @@ html, body {
   color: #f8fafc;
 }
 
+.easy-scrollbar::-webkit-scrollbar {
+  width: 10px;
+}
+
+.easy-scrollbar::-webkit-scrollbar-track {
+  background: #1a212e;
+}
+
+.easy-scrollbar::-webkit-scrollbar-thumb {
+  background: #f1f5f9;
+  border-radius: 9999px;
+  border: 2px solid #1a212e;
+}
+
+.easy-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #ffffff;
+}
+
 @media print {
   .no-print { display: none !important; }
   .print-only { display: flex !important; }

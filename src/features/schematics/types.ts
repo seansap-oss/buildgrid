@@ -1,179 +1,182 @@
-import type { CanvasEdge, CanvasNode, NodePort } from "@/data/museumPilot";
+export type SignalCategory =
+  | "Video"
+  | "Audio"
+  | "Network"
+  | "Control/Data"
+  | "Sync/Clock"
+  | "Power";
 
-export type EasySchematicCategory =
-  | "SOURCES"
-  | "PERIPHERALS"
-  | "SWITCHING"
-  | "PROCESSING"
-  | "DISTRIBUTION"
-  | "DISPLAY"
-  | "AUDIO"
-  | "NETWORK"
-  | "POWER"
-  | "USER TEMPLATES";
+export type LineStyle = "solid" | "dashed" | "dotted";
 
-export interface SignalStandard {
-  id: string;
-  name: string;
-  group: "Video" | "Audio" | "Network" | "Control" | "Power" | "Sync";
-  baseSignal: NodePort["signal"];
-  color: string;
-  width: number;
-  dash?: string;
-}
-
-export interface ExpansionSlotSpec {
+export interface SignalTypeDef {
   id: string;
   label: string;
-  cardName: string;
-  portsAdded: NodePort[];
+  category: SignalCategory;
+  defaultColor: string;
+  lineStyle: LineStyle;
+  prefix: string;
 }
 
-export interface ExtendedDeviceTemplate {
+export type PortDirection = "in" | "out" | "bi";
+
+export interface PortDef {
+  id: string;
+  name: string;
+  direction: PortDirection;
+  signalId: string;
+  connector: string;
+}
+
+export interface DeviceTemplate {
   id: string;
   brand: string;
   model: string;
-  category: EasySchematicCategory;
-  locationTag: string;
+  category: string;
   rackUnits: number;
-  halfRack?: boolean;
-  depthMm: number;
-  weightKg: number;
   powerWatts: number;
-  poeWatts?: number;
-  signalSummary: string[];
-  color: string;
-  borderColor: string;
-  internalCostINR: number;
-  clientPriceINR: number;
-  unitCostUSD: number;
-  ports: NodePort[];
-  isInline?: boolean;
-  hasExpansionSlots?: boolean;
+  locationTag: string;
+  description?: string;
+  ports: PortDef[];
 }
 
-export interface SchematicWaypoint {
-  x: number;
-  y: number;
-}
+export type NodeKind = "device" | "room" | "note" | "shape";
+export type ShapeKind = "rectangle" | "ellipse" | "circle" | "diamond" | "triangle";
 
-export interface PatchHop {
-  panelId: string;
-  panelName: string;
-  portIndex: number;
-}
-
-export interface SchematicEdge extends CanvasEdge {
-  waypoints?: SchematicWaypoint[];
-  signalStandardId?: string;
-  cableModel?: string;
-  strokeWidth?: number;
-  lineStyle?: "solid" | "dashed" | "dotted";
-  isStub?: boolean;
-  stubLabel?: string;
-  bundleId?: string;
-  bundleName?: string;
-  patchHops?: PatchHop[];
-  parentCableId?: string;
-  segmentSuffix?: string;
-}
-
-export interface SchematicNode extends CanvasNode {
-  locked?: boolean;
-  isInlineAdapter?: boolean;
-  hiddenInline?: boolean;
-  halfRack?: boolean;
-  rackId?: string;
-  rackU?: number;
-  rackSide?: "full" | "left" | "right";
-  depthMm?: number;
-  weightKg?: number;
+export interface SchematicNodeData extends Record<string, unknown> {
+  kind: NodeKind;
+  label: string;
+  brand?: string;
+  model?: string;
+  category?: string;
+  locationTag?: string;
+  rackUnits?: number;
   powerWatts?: number;
-  poeWatts?: number;
-  hostname?: string;
   ipAddress?: string;
-  vlan?: string;
-  dhcp?: boolean;
-  venueProvided?: boolean;
-  unitCostUSD?: number;
-  manufacturer?: string;
-  modelName?: string;
-  signalSummary?: string[];
-  expansionSlots?: ExpansionSlotSpec[];
+  owned?: boolean;
+  accentColor?: string;
+  ports?: PortDef[];
+  // For room
+  roomWidth?: number;
+  roomHeight?: number;
+  // For note
+  noteText?: string;
+  noteColor?: string;
+  // For shape
+  shapeKind?: ShapeKind;
+  shapeWidth?: number;
+  shapeHeight?: number;
+  // Cross-page tracking
+  templateId?: string;
 }
 
-export interface SchematicRoom {
-  id: string;
-  name: string;
+export interface Point2D {
   x: number;
   y: number;
-  width: number;
-  height: number;
-  color?: string;
-  locked?: boolean;
 }
 
-export interface SchematicNote {
-  id: string;
-  text: string;
+export interface CrossingArc {
   x: number;
   y: number;
-  width?: number;
-  locked?: boolean;
+  orientation: "h" | "v";
 }
 
-export interface RackAccessory {
-  id: string;
-  name: string;
-  kind: "shelf" | "vent" | "blank" | "drawer" | "cable-mgr" | "fan";
-  startU: number;
-  uHeight: number;
+export interface SchematicEdgeData extends Record<string, unknown> {
+  cableId: string;
+  signalId: string;
+  label?: string;
+  lengthFt?: number;
+  lineStyle?: LineStyle;
+  adapterNote?: string;
+  sourcePortName?: string;
+  targetPortName?: string;
+  routedPoints?: Point2D[];
+  crossings?: CrossingArc[];
 }
 
-export interface RackUnitPreset {
-  id: string;
-  name: string;
-  preset: "4-post" | "2-post" | "wall-mount" | "desktop" | "custom";
-  uHeight: number;
-  depthMm: number;
-  roomName: string;
-  accessories: RackAccessory[];
-}
+export type PageKind = "schematic" | "rack" | "print" | "patchbay";
 
-export interface VirtualPatchPanel {
-  id: string;
-  name: string;
-  roomName: string;
-  portCount: number;
-}
-
-export interface PrintViewportBox {
+export interface SchematicPage {
   id: string;
   title: string;
-  sourceSheetId: string;
-  kind: "schematic" | "rack" | "notes";
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  kind: PageKind;
+  paperSize?: "A3" | "A4" | "ANSI-B" | "ANSI-C";
+  orientation?: "landscape" | "portrait";
 }
 
-export interface PrintSheetConfig {
-  paperSize: "Letter" | "Tabloid" | "A4" | "A3" | "A2" | "A1" | "A0";
-  projectNumber: string;
-  drawnBy: string;
-  revision: string;
-  viewports: PrintViewportBox[];
+export interface RackPlacement {
+  instanceId: string;
+  nodeId: string;
+  label: string;
+  brand: string;
+  model: string;
+  uStart: number; // 1-indexed from bottom
+  uHeight: number;
+  powerWatts: number;
+  color: string;
 }
 
-export interface SchematicSheet {
+export interface RackDefinition {
   id: string;
+  pageId: string;
   name: string;
-  sheetKind: "schematic" | "rack" | "patchbay" | "print";
-  nodes: SchematicNode[];
-  edges: SchematicEdge[];
-  rooms: SchematicRoom[];
-  notes: SchematicNote[];
-  rackViewPresetId?: string;
-  printConfig?: PrintSheetConfig;
+  totalU: number;
+  placements: RackPlacement[];
+}
+
+export interface PatchJack {
+  index: number;
+  label: string;
+  deviceLabel: string;
+  portName: string;
+  cableId: string;
+  signalId: string;
+  normalMode: "Half-Normal" | "Full-Normal" | "Thru";
+}
+
+export interface PatchBayDefinition {
+  id: string;
+  pageId: string;
+  name: string;
+  bays: number;
+  signalId: string;
+  jacks: PatchJack[];
+}
+
+export interface CustomField {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface ShowInfo {
+  showProject: string;
+  venueLocation: string;
+  designer: string;
+  engineer: string;
+  date: string;
+  drawingTitle: string;
+  revision: string;
+  scale: string;
+  customFields: CustomField[];
+}
+
+export interface ViewOptions {
+  hideUnconnectedPorts: boolean;
+  showIoCounts: boolean;
+  showLineJumps: boolean;
+  showCableIds: boolean;
+  showCustomLabels: boolean;
+  showCableLengths: boolean;
+  cableIdPosition: "center" | "ends";
+  showAdapters: boolean;
+  showRackFaceplates: boolean;
+  showMinimap: boolean;
+  autoRouteEdges: boolean;
+  debugEdges: boolean;
+  showOwnedOnly: boolean;
+  printView: boolean;
+  darkCanvas: boolean;
+  hiddenSignals: Record<string, boolean>;
+  pinnedSignals: Record<string, boolean>;
+  signalLineStyles: Record<string, LineStyle>;
 }
