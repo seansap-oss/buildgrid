@@ -105,7 +105,7 @@ export default function HomePage() {
             <div className="text-base font-bold tracking-tight flex items-center gap-2">
               BuildGrid Studio
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">
-                v1.1
+                v1.2
               </span>
             </div>
             <div className="text-[11px] opacity-70">AviT Solutions • Design, CAD, Media &amp; Construction Suite</div>
@@ -173,6 +173,12 @@ export default function HomePage() {
                 className={`px-5 py-2.5 rounded-xl border text-sm font-semibold inline-flex items-center gap-2 ${cardBg}`}
               >
                 Open Museum Pilot <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                href="/drawup"
+                className="px-5 py-2.5 rounded-xl bg-[#0063A3] hover:bg-[#004f82] text-white text-sm font-semibold inline-flex items-center gap-2 shadow"
+              >
+                Launch DrawUp 3D <ArrowRight className="w-4 h-4" />
               </Link>
             </div>
           </div>

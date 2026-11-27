@@ -101,6 +101,7 @@ import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
 import { FigJamPanel } from "@/components/studio/FigJamPanel";
 import { SchematicsEditorPanel } from "@/components/studio/SchematicsEditorPanel";
 import { SchematicsEditorModal } from "@/components/studio/SchematicsEditorModal";
+import { DrawUpStudioEmbed } from "@/features/sketchup-studio";
 import { checkPortCompatibility, readSchematicClipboard } from "@/data/avDeviceLibrary";
 
 type ToolMode =
@@ -350,6 +351,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showFigJamPanel, setShowFigJamPanel] = useState(false);
   const [showSchematicsEditor, setShowSchematicsEditor] = useState(false);
   const [showSchematicsModal, setShowSchematicsModal] = useState(false);
+  const [showDrawUpModal, setShowDrawUpModal] = useState(false);
   const [cleanCardTheme, setCleanCardTheme] = useState(false);
   const [stamps, setStamps] = useState<CanvasStamp[]>([]);
   const [pins, setPins] = useState<CanvasPin[]>([]);
@@ -429,6 +431,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setShowFigJamPanel(false);
     setShowSchematicsEditor(false);
     setShowSchematicsModal(false);
+    setShowDrawUpModal(false);
     setActiveStampEmoji(null);
     setSkinnyToolbar(false);
     setZoom(1);
@@ -1499,6 +1502,13 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             {showAppsMenu && (
               <div className="absolute right-0 top-full mt-1 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
                 <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Apps &amp; Tools</div>
+                <button
+                  onClick={() => { setShowDrawUpModal(true); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[#0063A3]/25 hover:bg-[#0063A3]/40 border border-[#0063A3]/50 flex items-center justify-between text-sky-100 font-semibold"
+                >
+                  <span>DrawUp (3D CAD Studio)</span>
+                  <span className="text-sky-300 font-bold">Open</span>
+                </button>
                 <button
                   onClick={() => { setShowSchematicsModal(true); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/30 flex items-center justify-between text-sky-200 font-semibold"
@@ -3215,6 +3225,47 @@ export default function StudioPage({ params }: { params: { projectId: string } }
           importSchematicsToCanvas(copiedNodes, copiedEdges, "Schematics Editor");
         }}
       />
+
+      {showDrawUpModal && (
+        <div className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm p-2 md:p-4 flex items-center justify-center">
+          <div className="w-full h-full rounded-2xl overflow-hidden shadow-2xl border border-slate-700 bg-white">
+            <DrawUpStudioEmbed
+              defaultMode="modeler"
+              onClose={() => setShowDrawUpModal(false)}
+              onSendToBuildGrid={(snapshotPng, summary) => {
+                pushHistory();
+                const id = "drawup-" + Date.now().toString(36);
+                setNodes((prev) => [
+                  ...prev,
+                  {
+                    id,
+                    label: summary.projectName || "DrawUp 3D Concept",
+                    subtitle: `${summary.objectCount} 3D Entities • DrawUp CAD`,
+                    type: "equipment",
+                    shape: snapshotPng ? "image" : "rect",
+                    layerId: layers[0]?.id || "layer-av-video",
+                    x: 240 + (prev.length % 4) * 45,
+                    y: 180 + (prev.length % 3) * 45,
+                    width: 300,
+                    height: 195,
+                    color: "#0c4a6e",
+                    borderColor: "#0063A3",
+                    visibleToClient: true,
+                    procurementStatus: "In Stock",
+                    internalCostINR: 0,
+                    clientPriceINR: 0,
+                    imageUrl: snapshotPng || undefined,
+                  },
+                ]);
+                setSelectedNodeId(id);
+                setShowDrawUpModal(false);
+                showToast(`Imported DrawUp 3D View (${summary.projectName})`);
+                logActivity("Floor Plan", `Imported DrawUp 3D Model`, `${summary.objectCount} entities`);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
