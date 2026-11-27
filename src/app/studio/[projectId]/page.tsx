@@ -100,7 +100,8 @@ import { MiroPanel } from "@/components/studio/MiroPanel";
 import { PhotopeaPanel } from "@/components/studio/PhotopeaPanel";
 import { FigJamPanel } from "@/components/studio/FigJamPanel";
 import { SchematicsEditorPanel } from "@/components/studio/SchematicsEditorPanel";
-import { checkPortCompatibility } from "@/data/avDeviceLibrary";
+import { SchematicsEditorModal } from "@/components/studio/SchematicsEditorModal";
+import { checkPortCompatibility, readSchematicClipboard } from "@/data/avDeviceLibrary";
 
 type ToolMode =
   | "select"
@@ -348,6 +349,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
   const [showPhotopeaPanel, setShowPhotopeaPanel] = useState(false);
   const [showFigJamPanel, setShowFigJamPanel] = useState(false);
   const [showSchematicsEditor, setShowSchematicsEditor] = useState(false);
+  const [showSchematicsModal, setShowSchematicsModal] = useState(false);
   const [cleanCardTheme, setCleanCardTheme] = useState(false);
   const [stamps, setStamps] = useState<CanvasStamp[]>([]);
   const [pins, setPins] = useState<CanvasPin[]>([]);
@@ -426,6 +428,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setShowPhotopeaPanel(false);
     setShowFigJamPanel(false);
     setShowSchematicsEditor(false);
+    setShowSchematicsModal(false);
     setActiveStampEmoji(null);
     setSkinnyToolbar(false);
     setZoom(1);
@@ -485,6 +488,58 @@ export default function StudioPage({ params }: { params: { projectId: string } }
     setAnnotations(nextSnap.annotations);
     setPenPaths(nextSnap.penPaths);
   }, [redoStack, nodes, edges, notes, annotations, penPaths]);
+
+  const importSchematicsToCanvas = useCallback(
+    (copiedNodes: CanvasNode[], copiedEdges: CanvasEdge[], sourceLabel = "Schematics Editor") => {
+      if (copiedNodes.length === 0) return;
+      pushHistory();
+      const base = Date.now().toString(36);
+      const idMap = new Map<string, string>();
+      const newNodes = copiedNodes.map((n, idx) => {
+        const nid = `sc-p-${base}-${idx}`;
+        idMap.set(n.id, nid);
+        const cloned = JSON.parse(JSON.stringify(n)) as CanvasNode;
+        return {
+          ...cloned,
+          id: nid,
+          x: (cloned.x || 120) + 40,
+          y: (cloned.y || 120) + 40,
+          ports: (cloned.ports || []).map((p) => ({ ...p, id: `${nid}-${p.id}` })),
+        };
+      });
+      const newEdges: CanvasEdge[] = copiedEdges
+        .map<CanvasEdge | null>((e, idx) => {
+          const nf = idMap.get(e.from);
+          const nt = idMap.get(e.to);
+          if (!nf || !nt) return null;
+          const clonedEdge = JSON.parse(JSON.stringify(e)) as CanvasEdge;
+          return {
+            ...clonedEdge,
+            id: `sc-pe-${base}-${idx}`,
+            from: nf,
+            to: nt,
+            fromPortId: clonedEdge.fromPortId ? `${nf}-${clonedEdge.fromPortId}` : undefined,
+            toPortId: clonedEdge.toPortId ? `${nt}-${clonedEdge.toPortId}` : undefined,
+          };
+        })
+        .filter((x): x is CanvasEdge => x !== null);
+      setNodes((prev) => [...prev, ...newNodes]);
+      setEdges((prev) => [...prev, ...newEdges]);
+      if (newNodes[0]) setSelectedNodeId(newNodes[0].id);
+      logActivity("Audio", `Pasted from ${sourceLabel}`, `${newNodes.length} block(s), ${newEdges.length} wire(s)`);
+      showToast(`Pasted ${newNodes.length} schematic block(s) & ${newEdges.length} wire(s)`);
+    },
+    [pushHistory]
+  );
+
+  const pasteSchematicsFromClipboard = useCallback(() => {
+    const clip = readSchematicClipboard();
+    if (!clip || clip.nodes.length === 0) {
+      showToast("Schematic clipboard is empty — open Schematics Editor & copy blocks first");
+      return;
+    }
+    importSchematicsToCanvas(clip.nodes, clip.edges, "Schematic Clipboard");
+  }, [importSchematicsToCanvas]);
 
   useEffect(() => {
     const stored = loadWorkspace(params.projectId);
@@ -564,6 +619,12 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
         openFileInputRef.current?.click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v" && !showSchematicsModal) {
+        const clip = readSchematicClipboard();
+        if (clip && clip.nodes.length > 0) {
+          e.preventDefault();
+          pasteSchematicsFromClipboard();
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
         if (selectedNodeId) {
@@ -627,7 +688,7 @@ export default function StudioPage({ params }: { params: { projectId: string } }
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [selectedNodeId, selectedEdgeId, nodes, handleUndo, handleRedo, pushHistory]);
+  }, [selectedNodeId, selectedEdgeId, nodes, handleUndo, handleRedo, pushHistory, showSchematicsModal, pasteSchematicsFromClipboard]);
 
   const visibleLayerIds = useMemo(() => new Set(layers.filter((l) => l.visible).map((l) => l.id)), [layers]);
   const lockedLayerIds = useMemo(() => new Set(layers.filter((l) => l.locked).map((l) => l.id)), [layers]);
@@ -1259,6 +1320,15 @@ export default function StudioPage({ params }: { params: { projectId: string } }
                   >
                     <span>Duplicate</span><span className="opacity-50">Ctrl+D</span>
                   </button>
+                  <button
+                    onClick={() => {
+                      pasteSchematicsFromClipboard();
+                      setOpenMenu(null);
+                    }}
+                    className="w-full px-3 py-1.5 text-left hover:bg-slate-800 flex justify-between text-sky-300"
+                  >
+                    <span>Paste Schematics</span><span className="opacity-50">Ctrl+V</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -1430,11 +1500,25 @@ export default function StudioPage({ params }: { params: { projectId: string } }
               <div className="absolute right-0 top-full mt-1 w-64 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-2 text-xs text-slate-200 z-50 space-y-1">
                 <div className="px-2 py-1 text-[10px] font-bold uppercase text-slate-400">Productivity Apps &amp; Tools</div>
                 <button
+                  onClick={() => { setShowSchematicsModal(true); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/35 border border-sky-500/30 flex items-center justify-between text-sky-200 font-semibold"
+                >
+                  <span>Schematics Editor (Pop-Up)</span>
+                  <span className="text-sky-400 font-bold">Open</span>
+                </button>
+                <button
                   onClick={() => { setShowSchematicsEditor((v) => !v); setShowAppsMenu(false); }}
                   className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between"
                 >
-                  <span>Schematics Editor (AV Mixing)</span>
+                  <span>Schematics Quick Dock</span>
                   <span className={showSchematicsEditor ? "text-emerald-400 font-bold" : "opacity-50"}>{showSchematicsEditor ? "ON" : "Add"}</span>
+                </button>
+                <button
+                  onClick={() => { pasteSchematicsFromClipboard(); setShowAppsMenu(false); }}
+                  className="w-full px-2.5 py-1.5 rounded-lg hover:bg-slate-800 flex items-center justify-between text-emerald-300"
+                >
+                  <span>Paste Copied Schematics</span>
+                  <span className="text-[10px] opacity-70">Ctrl+V</span>
                 </button>
                 <button
                   onClick={() => { setShowDashboardPanel((v) => !v); setShowAppsMenu(false); }}
@@ -3079,9 +3163,13 @@ export default function StudioPage({ params }: { params: { projectId: string } }
               subtitle: `${dev.locationTag} • ${dev.category}`,
               locationTag: dev.locationTag,
               rackUnits: dev.rackUnits,
-              type: dev.category === "Mixing & DSP" ? "dsp" : "equipment",
+              type: ["MIXING CONSOLES", "AUDIO", "PROCESSORS"].includes(dev.category) ? "dsp" : "equipment",
               shape: "rect",
-              layerId: dev.category === "Video & Broadcast" ? "layer-av-video" : dev.category === "Mixing & DSP" ? "layer-av-audio" : "layer-it",
+              layerId: ["SOURCES", "SWITCHERS", "DISPLAYS", "PROJECTION", "RECORDING", "CODECS", "LED VIDEO"].includes(dev.category)
+                ? "layer-av-video"
+                : ["MIXING CONSOLES", "AUDIO", "PROCESSORS", "MICROPHONES", "SPEAKERS", "AMPLIFIERS"].includes(dev.category)
+                  ? "layer-av-audio"
+                  : "layer-it",
               x: 200 + (prev.length % 4) * 55,
               y: 160 + (prev.length % 3) * 55,
               width: 220,
@@ -3117,6 +3205,14 @@ export default function StudioPage({ params }: { params: { projectId: string } }
             setSelectedNodeId(target.id);
             setPan({ x: -target.x + 300, y: -target.y + 200 });
           }
+        }}
+      />
+
+      <SchematicsEditorModal
+        open={showSchematicsModal}
+        onClose={() => setShowSchematicsModal(false)}
+        onSendToMainCanvas={(copiedNodes, copiedEdges) => {
+          importSchematicsToCanvas(copiedNodes, copiedEdges, "Schematics Editor");
         }}
       />
     </div>
