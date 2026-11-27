@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import { Handle, NodeResizer, Position, type NodeProps, type Node } from "@xyflow/react";
-import { Cpu, Lock, StickyNote, Trash2 } from "lucide-react";
+import { Handle, NodeResizer, Position, type Node, type NodeProps } from "@xyflow/react";
+import { Cpu, StickyNote } from "lucide-react";
 import { SIGNAL_MAP } from "../catalog";
 import { useSchematicStore } from "../store/useSchematicStore";
 import type { SchematicNodeData } from "../types";
@@ -11,7 +11,8 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
   const viewOptions = useSchematicStore((s) => s.viewOptions);
   const signalColors = useSchematicStore((s) => s.signalColors);
   const activePageId = useSchematicStore((s) => s.activePageId);
-  const edges = useSchematicStore((s) => s.edgesByPage[activePageId] || []);
+  const edgesByPage = useSchematicStore((s) => s.edgesByPage);
+  const edges = edgesByPage[activePageId] || [];
   const updateNodeData = useSchematicStore((s) => s.updateNodeData);
   const [editing, setEditing] = useState(false);
 
@@ -40,49 +41,58 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
   const rightPorts = visiblePorts.filter((p) => p.direction !== "in");
   const rowCount = Math.max(leftPorts.length, rightPorts.length, 1);
 
-  const isDark = viewOptions.darkCanvas;
+  const isDark = !viewOptions.printView && viewOptions.darkCanvas;
   const accent = data.accentColor || "#38bdf8";
 
   return (
     <div
-      className={`min-w-[265px] rounded-lg border shadow-xl cursor-grab active:cursor-grabbing transition-shadow ${
-        isDark
-          ? "bg-[#181f2c] text-slate-100 border-slate-500/80"
-          : "bg-white text-slate-900 border-slate-300"
-      } ${selected ? "ring-2 ring-sky-400 border-sky-400 shadow-sky-500/25" : ""}`}
+      className={`min-w-[270px] rounded-xl border shadow-xl transition-shadow ${
+        isDark ? "bg-slate-900/95 text-slate-100 border-slate-700/90" : "bg-white text-slate-900 border-slate-300"
+      } ${selected ? "ring-2 ring-sky-400 shadow-sky-500/25" : ""}`}
+      style={{ borderTopWidth: 3, borderTopColor: accent }}
     >
-      {/* Centered Header matching EasySchematic Reference */}
       <div
-        className={`px-3 py-2 border-b text-center rounded-t-[7px] ${
-          isDark ? "bg-[#141a24] border-slate-600/60" : "bg-slate-100 border-slate-200"
+        className={`px-3 py-2 border-b flex items-start justify-between gap-2 rounded-t-[10px] ${
+          isDark ? "bg-slate-950/80 border-slate-800" : "bg-slate-100 border-slate-200"
         }`}
       >
-        <div className="flex items-center justify-center gap-1.5">
-          {editing ? (
-            <input
-              autoFocus
-              value={data.label}
-              onChange={(e) => updateNodeData(id, { label: e.target.value })}
-              onBlur={() => setEditing(false)}
-              onKeyDown={(e) => e.key === "Enter" && setEditing(false)}
-              className="w-full px-1.5 py-0.5 text-xs font-bold rounded bg-slate-800 text-white border border-sky-500 outline-none text-center"
-            />
-          ) : (
-            <span
-              onDoubleClick={() => setEditing(true)}
-              className="text-xs font-extrabold tracking-tight truncate cursor-text"
-              title="Double-click to rename • Drag anywhere on card to move"
-            >
-              {data.label}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <Cpu className="w-3.5 h-3.5 shrink-0" style={{ color: accent }} />
+            {editing ? (
+              <input
+                autoFocus
+                value={data.label}
+                onChange={(e) => updateNodeData(id, { label: e.target.value })}
+                onBlur={() => setEditing(false)}
+                onKeyDown={(e) => e.key === "Enter" && setEditing(false)}
+                className="w-full px-1.5 py-0.5 text-xs font-bold rounded bg-slate-800 text-white border border-sky-500 outline-none"
+              />
+            ) : (
+              <span onDoubleClick={() => setEditing(true)} className="text-xs font-bold truncate cursor-text" title="Double-click to rename">
+                {data.label}
+              </span>
+            )}
+          </div>
+          <div className={`text-[10px] truncate mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
+            {data.brand} • {data.locationTag || "AV"}
+            {data.ipAddress ? ` • ${data.ipAddress}` : ""}
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {(data.rackUnits || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+              {data.rackUnits}U
+            </span>
+          )}
+          {viewOptions.showIoCounts && (
+            <span className="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              {leftPorts.length}/{rightPorts.length}
             </span>
           )}
         </div>
-        <div className={`text-[10px] truncate mt-0.5 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-          {data.locationTag || data.brand || "AV Device"}
-        </div>
       </div>
 
-      {/* Ports Grid */}
       <div className="py-1.5 divide-y divide-slate-800/40">
         {Array.from({ length: rowCount }).map((_, idx) => {
           const lp = leftPorts[idx];
@@ -92,7 +102,6 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
 
           return (
             <div key={idx} className="relative flex items-center justify-between px-3 py-1 text-[10px] min-h-[24px]">
-              {/* Left Input Port */}
               <div className="flex items-center gap-1.5 min-w-0 pr-2 relative">
                 {lp && (
                   <>
@@ -100,41 +109,26 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
                       id={lp.id}
                       type="target"
                       position={Position.Left}
-                      style={{
-                        left: -17,
-                        width: 11,
-                        height: 11,
-                        backgroundColor: lColor,
-                        border: "2px solid #0f172a",
-                      }}
+                      style={{ left: -7, width: 11, height: 11, backgroundColor: lColor, border: "2px solid #0b1120" }}
                     />
-                    <span className="font-mono font-semibold truncate" style={{ color: lColor }}>{lp.name}</span>
-                    <span className={`text-[9px] shrink-0 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                      {lp.connector}
-                    </span>
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: lColor }} />
+                    <span className="font-mono font-semibold truncate">{lp.name}</span>
+                    <span className={`text-[9px] shrink-0 ${isDark ? "text-slate-500" : "text-slate-400"}`}>{lp.connector}</span>
                   </>
                 )}
               </div>
 
-              {/* Right Output / Bi Port */}
               <div className="flex items-center gap-1.5 min-w-0 pl-2 justify-end relative">
                 {rp && (
                   <>
-                    <span className={`text-[9px] shrink-0 ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                      {rp.connector}
-                    </span>
-                    <span className="font-mono font-semibold truncate text-right" style={{ color: rColor }}>{rp.name}</span>
+                    <span className={`text-[9px] shrink-0 ${isDark ? "text-slate-500" : "text-slate-400"}`}>{rp.connector}</span>
+                    <span className="font-mono font-semibold truncate text-right">{rp.name}</span>
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: rColor }} />
                     <Handle
                       id={rp.id}
                       type="source"
                       position={Position.Right}
-                      style={{
-                        right: -17,
-                        width: 11,
-                        height: 11,
-                        backgroundColor: rColor,
-                        border: "2px solid #0f172a",
-                      }}
+                      style={{ right: -7, width: 11, height: 11, backgroundColor: rColor, border: "2px solid #0b1120" }}
                     />
                   </>
                 )}
@@ -144,7 +138,6 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
         })}
       </div>
 
-      {/* Footer status */}
       <div
         className={`px-3 py-1 rounded-b-[10px] border-t flex items-center justify-between text-[9px] ${
           isDark ? "bg-slate-950/50 border-slate-800/80 text-slate-400" : "bg-slate-50 border-slate-200 text-slate-500"
@@ -175,28 +168,27 @@ export function DeviceNode({ id, data, selected }: NodeProps<Node<SchematicNodeD
 
 export function RoomNode({ id, data, selected }: NodeProps<Node<SchematicNodeData>>) {
   const updateNodeData = useSchematicStore((s) => s.updateNodeData);
-  const darkCanvas = useSchematicStore((s) => s.viewOptions.darkCanvas);
+  const viewOptions = useSchematicStore((s) => s.viewOptions);
+  const isDark = !viewOptions.printView && viewOptions.darkCanvas;
   const [editing, setEditing] = useState(false);
   const accent = data.accentColor || "#38bdf8";
 
   return (
     <div
-      className={`w-full h-full rounded-xl border relative transition-colors pointer-events-none ${
-        darkCanvas ? "bg-[#4b5362]/45" : "bg-sky-50/40"
+      className={`w-full h-full rounded-2xl border-2 border-dashed relative transition-colors ${
+        isDark ? "bg-slate-900/25" : "bg-sky-50/40"
       }`}
-      style={{
-        borderColor: selected ? "#38bdf8" : "#64748b",
-      }}
+      style={{ borderColor: selected ? "#38bdf8" : `${accent}66` }}
     >
       <NodeResizer
         minWidth={260}
         minHeight={180}
         isVisible={selected}
         lineStyle={{ borderColor: "#38bdf8" }}
-        handleStyle={{ backgroundColor: "#38bdf8", width: 8, height: 8, pointerEvents: "auto" }}
+        handleStyle={{ backgroundColor: "#38bdf8", width: 8, height: 8 }}
       />
       <div
-        className="pointer-events-auto cursor-grab active:cursor-grabbing inline-flex items-center gap-2 px-3 py-1 rounded-br-xl rounded-tl-xl text-xs font-extrabold tracking-wide uppercase"
+        className="inline-flex items-center gap-2 px-3 py-1 rounded-br-xl rounded-tl-xl text-xs font-extrabold tracking-wide uppercase"
         style={{ backgroundColor: `${accent}26`, color: accent, borderBottom: `1px solid ${accent}44`, borderRight: `1px solid ${accent}44` }}
       >
         {editing ? (
@@ -251,6 +243,8 @@ export function NoteNode({ id, data, selected }: NodeProps<Node<SchematicNodeDat
 
 export function ShapeNode({ id, data, selected }: NodeProps<Node<SchematicNodeData>>) {
   const updateNodeData = useSchematicStore((s) => s.updateNodeData);
+  const viewOptions = useSchematicStore((s) => s.viewOptions);
+  const isLight = viewOptions.printView || !viewOptions.darkCanvas;
   const kind = data.shapeKind || "rectangle";
   const accent = data.accentColor || "#38bdf8";
 
@@ -280,7 +274,9 @@ export function ShapeNode({ id, data, selected }: NodeProps<Node<SchematicNodeDa
       <input
         value={data.label}
         onChange={(e) => updateNodeData(id, { label: e.target.value })}
-        className="relative z-10 bg-transparent text-center text-xs font-bold text-slate-100 outline-none w-4/5"
+        className={`relative z-10 bg-transparent text-center text-xs font-bold outline-none w-4/5 ${
+          isLight ? "text-slate-900" : "text-slate-100"
+        }`}
       />
     </div>
   );

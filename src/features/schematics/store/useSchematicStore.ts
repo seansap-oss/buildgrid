@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import {
   addEdge,
+  reconnectEdge as xyReconnectEdge,
   type Connection,
   type Edge,
   type EdgeChangeset,
@@ -11,7 +12,10 @@ import {
 } from "@xyflow/react";
 import type { CanvasEdge, CanvasNode, NodePort } from "@/data/museumPilot";
 import {
+  buildSystemTemplate,
+  checkSignalCompatibility,
   createDemoSchematicGraph,
+  DEFAULT_PREFERENCES,
   DEFAULT_SHOW_INFO,
   DEFAULT_SIGNAL_COLORS,
   DEFAULT_VIEW_OPTIONS,
@@ -26,10 +30,12 @@ import type {
   PatchBayDefinition,
   PatchJack,
   Point2D,
+  PortDef,
   RackDefinition,
   SchematicEdgeData,
   SchematicNodeData,
   SchematicPage,
+  SchematicPreferences,
   ShapeKind,
   ShowInfo,
   ViewOptions,
@@ -53,6 +59,7 @@ interface SchematicState {
   customDevices: DeviceTemplate[];
   showInfo: ShowInfo;
   viewOptions: ViewOptions;
+  preferences: SchematicPreferences;
   signalColors: Record<string, string>;
   undoStack: GraphSnapshot[];
   redoStack: GraphSnapshot[];
@@ -62,36 +69,31 @@ interface SchematicState {
   } | null;
   statusToast: string | null;
 
-  // Hydration & persistence
   hydrateFromStorage: () => void;
   persistToStorage: () => void;
   setToast: (msg: string | null) => void;
   setDocumentTitle: (title: string) => void;
   resetToDemo: () => void;
   newBlankProject: () => void;
+  loadSystemTemplate: (templateId: string) => void;
 
-  // Pages
   setActivePage: (pageId: string) => void;
   addPage: (kind: PageKind, title?: string) => void;
   renamePage: (pageId: string, title: string) => void;
   deletePage: (pageId: string) => void;
   updatePagePaper: (pageId: string, paperSize: SchematicPage["paperSize"], orientation: SchematicPage["orientation"]) => void;
 
-  // Graph interactions
   pushHistory: () => void;
   undo: () => void;
   redo: () => void;
   onNodesChange: (changes: NodeChangeset<Node<SchematicNodeData>>) => void;
   onEdgesChange: (changes: EdgeChangeset<Edge<SchematicEdgeData>>) => void;
   onConnect: (connection: Connection) => void;
-  applyBatchRoutes: (
-    pageId: string,
-    routes: Record<string, Point2D[]>,
-    crossings: Record<string, CrossingArc[]>
-  ) => void;
+  onReconnectEdge: (oldEdge: Edge<SchematicEdgeData>, newConn: Connection) => void;
+  flipEdgeDirection: (edgeId: string) => void;
+  applyBatchRoutes: (pageId: string, routes: Record<string, Point2D[]>, crossings: Record<string, CrossingArc[]>) => void;
   resetAllRoutes: () => void;
 
-  // Adding & editing items
   addDeviceFromTemplate: (tmpl: DeviceTemplate, position?: { x: number; y: number }) => void;
   addRoom: (position?: { x: number; y: number }) => void;
   addNote: (position?: { x: number; y: number }) => void;
@@ -99,16 +101,20 @@ interface SchematicState {
   addCustomDevice: (tmpl: DeviceTemplate, placeOnCanvas?: boolean) => void;
   updateNodeData: (nodeId: string, patch: Partial<SchematicNodeData>) => void;
   updateEdgeData: (edgeId: string, patch: Partial<SchematicEdgeData>) => void;
+  editDevicePorts: (nodeId: string, ports: PortDef[]) => void;
+  swapDeviceTemplate: (nodeId: string, tmpl: DeviceTemplate) => void;
+  bringToFront: (nodeId: string) => void;
+  sendToBack: (nodeId: string) => void;
 
-  // Selection & align
   selectAll: () => void;
   deleteSelected: () => void;
   copySelected: () => void;
   pasteClipboard: () => void;
+  duplicateSelected: () => void;
   alignSelected: (mode: "left" | "center" | "right" | "top" | "middle" | "bottom" | "distributeH" | "distributeV") => void;
 
-  // View options, Show Info, Signal Colors
   updateViewOptions: (patch: Partial<ViewOptions>) => void;
+  updatePreferences: (patch: Partial<SchematicPreferences>) => void;
   toggleSignalHidden: (signalId: string) => void;
   toggleSignalPinned: (signalId: string) => void;
   setSignalLineStyle: (signalId: string, style: LineStyle) => void;
@@ -119,14 +125,13 @@ interface SchematicState {
   setSignalColor: (signalId: string, color: string) => void;
   resetSignalColors: () => void;
 
-  // Rack & Patch Bay
   addRackUnitPlacement: (rackId: string, nodeId: string, uStart?: number) => void;
+  addRackAccessory: (rackId: string, label: string, uHeight: number, color: string, uStart?: number) => void;
   moveRackPlacement: (rackId: string, instanceId: string, newUStart: number) => void;
   removeRackPlacement: (rackId: string, instanceId: string) => void;
   autoPopulateRack: (rackId: string) => void;
   updatePatchJack: (patchBayId: string, jackIndex: number, patch: Partial<PatchJack>) => void;
 
-  // Import / Export helpers
   loadProjectJson: (raw: unknown) => boolean;
   importDeviceArchive: (raw: unknown) => number;
   importCableScheduleCsv: (csvText: string) => number;
@@ -152,6 +157,7 @@ function createInitialData() {
     customDevices: [] as DeviceTemplate[],
     showInfo: { ...DEFAULT_SHOW_INFO },
     viewOptions: { ...DEFAULT_VIEW_OPTIONS },
+    preferences: { ...DEFAULT_PREFERENCES },
     signalColors: { ...DEFAULT_SIGNAL_COLORS },
   };
 }
@@ -166,10 +172,10 @@ function cloneSnap(
   };
 }
 
-function nextCableId(signalId: string, edges: Edge<SchematicEdgeData>[]): string {
+function nextCableId(signalId: string, edges: Edge<SchematicEdgeData>[], digits = 3): string {
   const prefix = SIGNAL_MAP[signalId]?.prefix || "W";
   const existing = edges.filter((e) => (e.data?.cableId || "").startsWith(`${prefix}-`)).length;
-  return `${prefix}-${String(existing + 1).padStart(3, "0")}`;
+  return `${prefix}-${String(existing + 1).padStart(digits, "0")}`;
 }
 
 function mapSignalToLegacy(signalId: string): NodePort["signal"] {
@@ -196,7 +202,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     if (msg) {
       setTimeout(() => {
         if (get().statusToast === msg) set({ statusToast: null });
-      }, 2800);
+      }, 3000);
     }
   },
 
@@ -218,11 +224,12 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
           customDevices: parsed.customDevices || [],
           showInfo: { ...DEFAULT_SHOW_INFO, ...(parsed.showInfo || {}) },
           viewOptions: { ...DEFAULT_VIEW_OPTIONS, ...(parsed.viewOptions || {}) },
+          preferences: { ...DEFAULT_PREFERENCES, ...(parsed.preferences || {}) },
           signalColors: { ...DEFAULT_SIGNAL_COLORS, ...(parsed.signalColors || {}) },
         });
       }
     } catch {
-      // Keep default state on corrupt storage
+      // keep defaults
     }
   },
 
@@ -243,11 +250,12 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
           customDevices: s.customDevices,
           showInfo: s.showInfo,
           viewOptions: s.viewOptions,
+          preferences: s.preferences,
           signalColors: s.signalColors,
         })
       );
     } catch {
-      // ignore storage quota errors
+      // ignore quota error
     }
   },
 
@@ -261,6 +269,29 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     set({ ...fresh, undoStack: [], redoStack: [] });
     get().persistToStorage();
     get().setToast("Loaded Demo Production Schematic");
+  },
+
+  loadSystemTemplate: (templateId) => {
+    const built = buildSystemTemplate(templateId);
+    const pages: SchematicPage[] = [
+      { id: "page-1", title: "Schematic 1", kind: "schematic" },
+      { id: "page-rack-1", title: "Rack Elevation", kind: "rack" },
+      { id: "page-patch-1", title: "Patch Bay", kind: "patchbay" },
+      { id: "page-print-1", title: "Print Sheet 1", kind: "print", paperSize: "A3", orientation: "landscape" },
+    ];
+    set({
+      documentTitle: built.title,
+      activePageId: "page-1",
+      pages,
+      nodesByPage: { "page-1": built.nodes },
+      edgesByPage: { "page-1": built.edges },
+      racks: built.racks,
+      patchBays: built.patchBays,
+      undoStack: [],
+      redoStack: [],
+    });
+    get().persistToStorage();
+    get().setToast(`Loaded template: ${built.title}`);
   },
 
   newBlankProject: () => {
@@ -398,10 +429,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
   pushHistory: () => {
     const s = get();
     const snap = cloneSnap(s.nodesByPage, s.edgesByPage);
-    set({
-      undoStack: [...s.undoStack.slice(-24), snap],
-      redoStack: [],
-    });
+    set({ undoStack: [...s.undoStack.slice(-24), snap], redoStack: [] });
   },
 
   undo: () => {
@@ -443,9 +471,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
       const prev = cur.find((p) => p.id === n.id);
       return prev && !n.dragging && (prev.position.x !== n.position.x || prev.position.y !== n.position.y);
     });
-    if (posChanged || nextNodes.length !== cur.length) {
-      get().persistToStorage();
-    }
+    if (posChanged || nextNodes.length !== cur.length) get().persistToStorage();
   },
 
   onEdgesChange: (changes) => {
@@ -468,8 +494,19 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     const srcPort = srcNode?.data.ports?.find((p) => p.id === connection.sourceHandle);
     const tgtPort = tgtNode?.data.ports?.find((p) => p.id === connection.targetHandle);
 
+    if (srcPort && tgtPort && s.preferences.portCompatibility !== "off") {
+      const compat = checkSignalCompatibility(srcPort.signalId, tgtPort.signalId);
+      if (!compat.ok) {
+        if (s.preferences.portCompatibility === "strict") {
+          get().setToast(`Blocked: ${compat.reason}`);
+          return;
+        }
+        get().setToast(`Warning: ${compat.reason}`);
+      }
+    }
+
     const signalId = srcPort?.signalId || tgtPort?.signalId || "eth-1g";
-    const cableId = nextCableId(signalId, curEdges);
+    const cableId = nextCableId(signalId, curEdges, s.preferences.cableIdDigits);
     s.pushHistory();
 
     const newEdge: Edge<SchematicEdgeData> = {
@@ -486,33 +523,95 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
         lengthFt: 25,
         sourcePortName: srcPort?.name || "OUT",
         targetPortName: tgtPort?.name || "IN",
+        adapterNote:
+          srcPort && tgtPort && srcPort.signalId !== tgtPort.signalId
+            ? `${SIGNAL_MAP[srcPort.signalId]?.label || srcPort.signalId} → ${SIGNAL_MAP[tgtPort.signalId]?.label || tgtPort.signalId}`
+            : undefined,
       },
     };
 
+    set({ edgesByPage: { ...s.edgesByPage, [pid]: addEdge(newEdge, curEdges) } });
+    get().persistToStorage();
+    get().setToast(`Connected ${cableId} (${SIGNAL_MAP[signalId]?.label || signalId})`);
+  },
+
+  onReconnectEdge: (oldEdge, newConn) => {
+    const s = get();
+    const pid = s.activePageId;
+    const curNodes = s.nodesByPage[pid] || [];
+    const curEdges = s.edgesByPage[pid] || [];
+    s.pushHistory();
+
+    const srcNode = curNodes.find((n) => n.id === newConn.source);
+    const tgtNode = curNodes.find((n) => n.id === newConn.target);
+    const srcPort = srcNode?.data.ports?.find((p) => p.id === newConn.sourceHandle);
+    const tgtPort = tgtNode?.data.ports?.find((p) => p.id === newConn.targetHandle);
+
+    const updated = xyReconnectEdge(oldEdge, newConn, curEdges).map((e) =>
+      e.id === oldEdge.id
+        ? {
+            ...e,
+            data: {
+              ...(e.data || { cableId: oldEdge.id, signalId: "eth-1g" }),
+              sourcePortName: srcPort?.name || e.data?.sourcePortName,
+              targetPortName: tgtPort?.name || e.data?.targetPortName,
+              routedPoints: undefined,
+            },
+          }
+        : e
+    );
+
+    set({ edgesByPage: { ...s.edgesByPage, [pid]: updated } });
+    get().persistToStorage();
+    get().setToast(`Reconnected ${oldEdge.data?.cableId || "wire"}`);
+  },
+
+  flipEdgeDirection: (edgeId) => {
+    const s = get();
+    const pid = s.activePageId;
+    const curEdges = s.edgesByPage[pid] || [];
+    s.pushHistory();
     set({
       edgesByPage: {
         ...s.edgesByPage,
-        [pid]: addEdge(newEdge, curEdges),
+        [pid]: curEdges.map((e) =>
+          e.id !== edgeId
+            ? e
+            : {
+                ...e,
+                source: e.target,
+                target: e.source,
+                sourceHandle: e.targetHandle,
+                targetHandle: e.sourceHandle,
+                data: {
+                  ...(e.data || { cableId: edgeId, signalId: "eth-1g" }),
+                  sourcePortName: e.data?.targetPortName,
+                  targetPortName: e.data?.sourcePortName,
+                  routedPoints: undefined,
+                },
+              }
+        ),
       },
     });
     get().persistToStorage();
-    get().setToast(`Connected ${cableId} (${SIGNAL_MAP[signalId]?.label || signalId})`);
   },
 
   applyBatchRoutes: (pageId, routes, crossings) => {
     set((s) => {
       const curEdges = s.edgesByPage[pageId];
       if (!curEdges) return s;
-      const next = curEdges.map((edge) => ({
-        ...edge,
-        data: {
-          ...(edge.data || { cableId: edge.id, signalId: "eth-1g" }),
-          routedPoints: routes[edge.id] || edge.data?.routedPoints,
-          crossings: crossings[edge.id] || [],
-        },
-      }));
       return {
-        edgesByPage: { ...s.edgesByPage, [pageId]: next },
+        edgesByPage: {
+          ...s.edgesByPage,
+          [pageId]: curEdges.map((edge) => ({
+            ...edge,
+            data: {
+              ...(edge.data || { cableId: edge.id, signalId: "eth-1g" }),
+              routedPoints: routes[edge.id] || edge.data?.routedPoints,
+              crossings: crossings[edge.id] || [],
+            },
+          })),
+        },
       };
     });
   },
@@ -619,6 +718,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
       id: `shape-${Date.now().toString(36)}`,
       type: "shapeNode",
       position: position || { x: 260, y: 220 },
+      style: { width: 160, height: shapeKind === "circle" ? 160 : 100 },
       data: {
         kind: "shape",
         shapeKind,
@@ -669,18 +769,131 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     get().persistToStorage();
   },
 
+  editDevicePorts: (nodeId, ports) => {
+    const s = get();
+    const pid = s.activePageId;
+    s.pushHistory();
+    const validIds = new Set(ports.map((p) => p.id));
+    set({
+      nodesByPage: {
+        ...s.nodesByPage,
+        [pid]: (s.nodesByPage[pid] || []).map((n) =>
+          n.id === nodeId ? { ...n, data: { ...n.data, ports } } : n
+        ),
+      },
+      edgesByPage: {
+        ...s.edgesByPage,
+        [pid]: (s.edgesByPage[pid] || []).filter(
+          (e) =>
+            (e.source !== nodeId || !e.sourceHandle || validIds.has(e.sourceHandle)) &&
+            (e.target !== nodeId || !e.targetHandle || validIds.has(e.targetHandle))
+        ),
+      },
+    });
+    get().persistToStorage();
+    get().setToast("Updated device ports");
+  },
+
+  swapDeviceTemplate: (nodeId, tmpl) => {
+    const s = get();
+    const pid = s.activePageId;
+    const curNodes = s.nodesByPage[pid] || [];
+    const curEdges = s.edgesByPage[pid] || [];
+    const targetNode = curNodes.find((n) => n.id === nodeId);
+    if (!targetNode) return;
+
+    s.pushHistory();
+    const oldPorts = targetNode.data.ports || [];
+    const newPorts = tmpl.ports.map((p) => ({ ...p }));
+    const handleRemap = new Map<string, string>();
+    oldPorts.forEach((op, idx) => {
+      const sameSignal = newPorts.find((np) => np.signalId === op.signalId && np.direction === op.direction);
+      const fallback = newPorts[idx] || newPorts[0];
+      if (sameSignal) handleRemap.set(op.id, sameSignal.id);
+      else if (fallback) handleRemap.set(op.id, fallback.id);
+    });
+
+    const firstSig = newPorts[0]?.signalId || "eth-1g";
+    const accent = s.signalColors[firstSig] || SIGNAL_MAP[firstSig]?.defaultColor || "#38bdf8";
+
+    set({
+      nodesByPage: {
+        ...s.nodesByPage,
+        [pid]: curNodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  templateId: tmpl.id,
+                  label: tmpl.model,
+                  brand: tmpl.brand,
+                  model: tmpl.model,
+                  category: tmpl.category,
+                  locationTag: tmpl.locationTag,
+                  rackUnits: tmpl.rackUnits,
+                  powerWatts: tmpl.powerWatts,
+                  accentColor: accent,
+                  ports: newPorts,
+                },
+              }
+            : n
+        ),
+      },
+      edgesByPage: {
+        ...s.edgesByPage,
+        [pid]: curEdges.map((e) => {
+          const next = { ...e };
+          if (e.source === nodeId && e.sourceHandle && handleRemap.has(e.sourceHandle)) {
+            next.sourceHandle = handleRemap.get(e.sourceHandle)!;
+          }
+          if (e.target === nodeId && e.targetHandle && handleRemap.has(e.targetHandle)) {
+            next.targetHandle = handleRemap.get(e.targetHandle)!;
+          }
+          return next;
+        }),
+      },
+    });
+    get().persistToStorage();
+    get().setToast(`Swapped to ${tmpl.brand} ${tmpl.model}`);
+  },
+
+  bringToFront: (nodeId) => {
+    const s = get();
+    const pid = s.activePageId;
+    const cur = s.nodesByPage[pid] || [];
+    const target = cur.find((n) => n.id === nodeId);
+    if (!target) return;
+    set({
+      nodesByPage: {
+        ...s.nodesByPage,
+        [pid]: [...cur.filter((n) => n.id !== nodeId), { ...target, zIndex: 10 }],
+      },
+    });
+    get().persistToStorage();
+  },
+
+  sendToBack: (nodeId) => {
+    const s = get();
+    const pid = s.activePageId;
+    const cur = s.nodesByPage[pid] || [];
+    const target = cur.find((n) => n.id === nodeId);
+    if (!target) return;
+    set({
+      nodesByPage: {
+        ...s.nodesByPage,
+        [pid]: [{ ...target, zIndex: -1 }, ...cur.filter((n) => n.id !== nodeId)],
+      },
+    });
+    get().persistToStorage();
+  },
+
   selectAll: () => {
     const s = get();
     const pid = s.activePageId;
     set({
-      nodesByPage: {
-        ...s.nodesByPage,
-        [pid]: (s.nodesByPage[pid] || []).map((n) => ({ ...n, selected: true })),
-      },
-      edgesByPage: {
-        ...s.edgesByPage,
-        [pid]: (s.edgesByPage[pid] || []).map((e) => ({ ...e, selected: true })),
-      },
+      nodesByPage: { ...s.nodesByPage, [pid]: (s.nodesByPage[pid] || []).map((n) => ({ ...n, selected: true })) },
+      edgesByPage: { ...s.edgesByPage, [pid]: (s.edgesByPage[pid] || []).map((e) => ({ ...e, selected: true })) },
     });
   },
 
@@ -693,15 +906,10 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     if (selectedIds.size === 0 && !curEdges.some((e) => e.selected)) return;
     s.pushHistory();
     set({
-      nodesByPage: {
-        ...s.nodesByPage,
-        [pid]: curNodes.filter((n) => !n.selected),
-      },
+      nodesByPage: { ...s.nodesByPage, [pid]: curNodes.filter((n) => !n.selected) },
       edgesByPage: {
         ...s.edgesByPage,
-        [pid]: curEdges.filter(
-          (e) => !e.selected && !selectedIds.has(e.source) && !selectedIds.has(e.target)
-        ),
+        [pid]: curEdges.filter((e) => !e.selected && !selectedIds.has(e.source) && !selectedIds.has(e.target)),
       },
     });
     get().persistToStorage();
@@ -713,9 +921,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     const selNodes = (s.nodesByPage[pid] || []).filter((n) => n.selected);
     if (selNodes.length === 0) return;
     const selIds = new Set(selNodes.map((n) => n.id));
-    const selEdges = (s.edgesByPage[pid] || []).filter(
-      (e) => selIds.has(e.source) && selIds.has(e.target)
-    );
+    const selEdges = (s.edgesByPage[pid] || []).filter((e) => selIds.has(e.source) && selIds.has(e.target));
     set({
       clipboard: {
         nodes: JSON.parse(JSON.stringify(selNodes)),
@@ -735,25 +941,14 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     const pastedNodes = s.clipboard.nodes.map((n, idx) => {
       const nid = `${n.id}-copy-${suffix}-${idx}`;
       idMap.set(n.id, nid);
-      return {
-        ...n,
-        id: nid,
-        selected: true,
-        position: { x: n.position.x + 50, y: n.position.y + 50 },
-      };
+      return { ...n, id: nid, selected: true, position: { x: n.position.x + 50, y: n.position.y + 50 } };
     });
     const pastedEdges: Edge<SchematicEdgeData>[] = s.clipboard.edges
       .map<Edge<SchematicEdgeData> | null>((e, idx) => {
         const ns = idMap.get(e.source);
         const nt = idMap.get(e.target);
         if (!ns || !nt) return null;
-        return {
-          ...e,
-          id: `${e.id}-copy-${suffix}-${idx}`,
-          source: ns,
-          target: nt,
-          selected: false,
-        };
+        return { ...e, id: `${e.id}-copy-${suffix}-${idx}`, source: ns, target: nt, selected: false };
       })
       .filter((x): x is Edge<SchematicEdgeData> => x !== null);
 
@@ -762,12 +957,14 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
         ...s.nodesByPage,
         [pid]: [...(s.nodesByPage[pid] || []).map((n) => ({ ...n, selected: false })), ...pastedNodes],
       },
-      edgesByPage: {
-        ...s.edgesByPage,
-        [pid]: [...(s.edgesByPage[pid] || []), ...pastedEdges],
-      },
+      edgesByPage: { ...s.edgesByPage, [pid]: [...(s.edgesByPage[pid] || []), ...pastedEdges] },
     });
     get().persistToStorage();
+  },
+
+  duplicateSelected: () => {
+    get().copySelected();
+    get().pasteClipboard();
   },
 
   alignSelected: (mode) => {
@@ -832,14 +1029,16 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     get().persistToStorage();
   },
 
+  updatePreferences: (patch) => {
+    set((s) => ({ preferences: { ...s.preferences, ...patch } }));
+    get().persistToStorage();
+  },
+
   toggleSignalHidden: (signalId) => {
     set((s) => ({
       viewOptions: {
         ...s.viewOptions,
-        hiddenSignals: {
-          ...s.viewOptions.hiddenSignals,
-          [signalId]: !s.viewOptions.hiddenSignals[signalId],
-        },
+        hiddenSignals: { ...s.viewOptions.hiddenSignals, [signalId]: !s.viewOptions.hiddenSignals[signalId] },
       },
     }));
     get().persistToStorage();
@@ -849,10 +1048,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     set((s) => ({
       viewOptions: {
         ...s.viewOptions,
-        pinnedSignals: {
-          ...s.viewOptions.pinnedSignals,
-          [signalId]: !s.viewOptions.pinnedSignals[signalId],
-        },
+        pinnedSignals: { ...s.viewOptions.pinnedSignals, [signalId]: !s.viewOptions.pinnedSignals[signalId] },
       },
     }));
     get().persistToStorage();
@@ -860,13 +1056,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
 
   setSignalLineStyle: (signalId, style) => {
     set((s) => ({
-      viewOptions: {
-        ...s.viewOptions,
-        signalLineStyles: {
-          ...s.viewOptions.signalLineStyles,
-          [signalId]: style,
-        },
-      },
+      viewOptions: { ...s.viewOptions, signalLineStyles: { ...s.viewOptions.signalLineStyles, [signalId]: style } },
     }));
     get().persistToStorage();
   },
@@ -880,10 +1070,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     set((s) => ({
       showInfo: {
         ...s.showInfo,
-        customFields: [
-          ...s.showInfo.customFields,
-          { id: `cf-${Date.now().toString(36)}`, label: "Field", value: "Value" },
-        ],
+        customFields: [...s.showInfo.customFields, { id: `cf-${Date.now().toString(36)}`, label: "Field", value: "Value" }],
       },
     }));
     get().persistToStorage();
@@ -901,10 +1088,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
 
   removeCustomShowField: (id) => {
     set((s) => ({
-      showInfo: {
-        ...s.showInfo,
-        customFields: s.showInfo.customFields.filter((f) => f.id !== id),
-      },
+      showInfo: { ...s.showInfo, customFields: s.showInfo.customFields.filter((f) => f.id !== id) },
     }));
     get().persistToStorage();
   },
@@ -969,6 +1153,50 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     get().persistToStorage();
   },
 
+  addRackAccessory: (rackId, label, uHeight, color, uStart) => {
+    set((prev) => ({
+      racks: prev.racks.map((r) => {
+        if (r.id !== rackId) return r;
+        const used = new Set<number>();
+        r.placements.forEach((p) => {
+          for (let u = p.uStart; u < p.uStart + p.uHeight; u++) used.add(u);
+        });
+        let chosen = uStart || 1;
+        if (!uStart) {
+          for (let candidate = r.totalU - uHeight + 1; candidate >= 1; candidate--) {
+            let fits = true;
+            for (let u = candidate; u < candidate + uHeight; u++) {
+              if (used.has(u)) fits = false;
+            }
+            if (fits) {
+              chosen = candidate;
+              break;
+            }
+          }
+        }
+        return {
+          ...r,
+          placements: [
+            ...r.placements,
+            {
+              instanceId: `acc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`,
+              nodeId: `acc-${Date.now().toString(36)}`,
+              label,
+              brand: "Middle Atlantic",
+              model: label,
+              uStart: Math.max(1, Math.min(r.totalU - uHeight + 1, chosen)),
+              uHeight,
+              powerWatts: 0,
+              color,
+              isAccessory: true,
+            },
+          ],
+        };
+      }),
+    }));
+    get().persistToStorage();
+  },
+
   moveRackPlacement: (rackId, instanceId, newUStart) => {
     set((s) => ({
       racks: s.racks.map((r) =>
@@ -1013,10 +1241,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
       patchBays: s.patchBays.map((pb) =>
         pb.id !== patchBayId
           ? pb
-          : {
-              ...pb,
-              jacks: pb.jacks.map((j) => (j.index === jackIndex ? { ...j, ...patch } : j)),
-            }
+          : { ...pb, jacks: pb.jacks.map((j) => (j.index === jackIndex ? { ...j, ...patch } : j)) }
       ),
     }));
     get().persistToStorage();
@@ -1036,6 +1261,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
       patchBays: Array.isArray(obj.patchBays) ? (obj.patchBays as PatchBayDefinition[]) : get().patchBays,
       customDevices: Array.isArray(obj.customDevices) ? (obj.customDevices as DeviceTemplate[]) : get().customDevices,
       showInfo: obj.showInfo ? { ...DEFAULT_SHOW_INFO, ...(obj.showInfo as Partial<ShowInfo>) } : get().showInfo,
+      preferences: obj.preferences ? { ...DEFAULT_PREFERENCES, ...(obj.preferences as Partial<SchematicPreferences>) } : get().preferences,
       signalColors: obj.signalColors
         ? { ...DEFAULT_SIGNAL_COLORS, ...(obj.signalColors as Record<string, string>) }
         : get().signalColors,
@@ -1065,10 +1291,7 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
     const pid = s.activePageId;
     const curNodes = s.nodesByPage[pid] || [];
     const curEdges = s.edgesByPage[pid] || [];
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
+    const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length < 2) return 0;
     let added = 0;
     const newEdges = [...curEdges];
@@ -1083,17 +1306,15 @@ export const useSchematicStore = create<SchematicState>((set, get) => ({
       const matchedSig =
         Object.values(SIGNAL_MAP).find((sig) => sig.label.toLowerCase() === (signalLabel || "").toLowerCase())?.id ||
         "eth-1g";
-      const srcHandle = src.data.ports?.[0]?.id;
-      const tgtHandle = tgt.data.ports?.[0]?.id;
       newEdges.push({
         id: `csv-edge-${Date.now().toString(36)}-${i}`,
         type: "routedWire",
         source: src.id,
-        sourceHandle: srcHandle,
+        sourceHandle: src.data.ports?.[0]?.id,
         target: tgt.id,
-        targetHandle: tgtHandle,
+        targetHandle: tgt.data.ports?.[0]?.id,
         data: {
-          cableId: cableId || nextCableId(matchedSig, newEdges),
+          cableId: cableId || nextCableId(matchedSig, newEdges, s.preferences.cableIdDigits),
           signalId: matchedSig,
           label: `${fromDev} → ${toDev}`,
           lengthFt: Number(lengthStr) || 25,
