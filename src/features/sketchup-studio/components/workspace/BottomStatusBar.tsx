@@ -41,26 +41,26 @@ export function BottomStatusBar() {
   }, [store.vcbValue]);
 
   return (
-    <footer className="h-8 bg-slate-100 border-t border-slate-200 px-3 flex items-center justify-between gap-3 text-[11px] text-slate-700 shrink-0 z-20">
+    <footer className="h-8 bg-[#0f172a] border-t border-slate-800 px-3 flex items-center justify-between gap-3 text-[11px] text-slate-300 shrink-0 z-20">
       {/* Left: Instructor Tip + Active Inference Cue */}
       <div className="flex items-center gap-2 min-w-0 truncate">
-        <HelpCircle className="w-3.5 h-3.5 text-[#0063A3] shrink-0" />
-        <span className="truncate font-medium text-slate-700">
+        <HelpCircle className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+        <span className="truncate font-medium text-slate-200">
           {TOOL_TIPS[store.activeTool]}
         </span>
-        <span className="hidden md:inline-block px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-[#0063A3] font-semibold truncate">
+        <span className="hidden md:inline-block px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] text-sky-300 font-semibold truncate">
           {store.activeInferenceLabel}
         </span>
       </div>
 
       {/* Right: Unit Selector + Live VCB (Measurements Input Box) */}
       <div className="flex items-center gap-2 shrink-0">
-        <span className="hidden lg:inline text-[10px] text-slate-500">{store.statusMessage}</span>
+        <span className="hidden lg:inline text-[10px] text-slate-400">{store.statusMessage}</span>
 
         <select
           value={store.units}
           onChange={(e) => store.setUnits(e.target.value as UnitSystem)}
-          className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-[11px] font-semibold text-slate-700"
+          className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-200"
           title="Model Length Units"
         >
           <option value="m">Meters (m)</option>
@@ -76,13 +76,13 @@ export function BottomStatusBar() {
           }}
           className="flex items-center gap-1"
         >
-          <label className="text-[11px] font-bold text-slate-600">{store.vcbPrompt}:</label>
+          <label className="text-[11px] font-bold text-slate-300">{store.vcbPrompt}:</label>
           <input
             value={vcbDraft}
             onChange={(e) => setVcbDraft(e.target.value)}
             placeholder="e.g. 4,3 or 3.2m or *4"
-            className="w-36 px-2 py-0.5 rounded bg-white border border-slate-300 focus:border-[#0063A3] focus:outline-none font-mono text-[11px] text-slate-900"
-            title="Value Control Box — Type exact dimensions, *N arrays, or degrees and press Enter"
+            className="w-36 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none font-mono text-[11px] text-emerald-300 placeholder:text-slate-500"
+            title="Value Control Box — Type directly on keyboard or here and press Enter"
           />
         </form>
       </div>

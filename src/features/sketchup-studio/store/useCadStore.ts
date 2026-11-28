@@ -1,6 +1,8 @@
 "use client";
 
 import { create } from "zustand";
+import { buildStarterTemplateEntities } from "../data/starterTemplates";
+import { computeDirectionalPushPull, type FaceAxis } from "../engine/FaceOperations";
 
 export type CadTool =
   | "select"
@@ -36,6 +38,10 @@ export type ViewStyle = "shaded-textures" | "monochrome" | "hidden-line" | "xray
 export type StandardView = "iso" | "top" | "front" | "right" | "back" | "left";
 
 export type AxisLock = "none" | "x" | "y" | "z";
+
+export type ViewportTheme = "sky" | "blueprint" | "studio";
+
+export type StarterTemplateId = "pavilion" | "residence" | "boardroom" | "stage" | "blank";
 
 export interface MaterialDef {
   id: string;
@@ -97,6 +103,7 @@ export interface CadEntity {
   receiveShadow: boolean;
   tagId: string;
   visible: boolean;
+  locked?: boolean;
   hideEdges?: boolean;
   groupId?: string;
   componentDefId?: string;
@@ -257,6 +264,7 @@ export interface CadStoreState {
   axisLock: AxisLock;
   polygonSides: number;
   viewStyle: ViewStyle;
+  viewportTheme: ViewportTheme;
   edgeThickness: number;
   parallelProjection: boolean;
   showGrid: boolean;
@@ -287,10 +295,14 @@ export interface CadStoreState {
   activeInferenceLabel: string;
   vcbPrompt: string;
   vcbValue: string;
+  lastPushPullDelta: number;
   lastCommandMeta: {
     type: "rect" | "circle" | "polygon" | "pushpull" | "move" | "scale" | "rotate" | "offset" | "line";
     entityId?: string;
     copyVector?: [number, number, number];
+    faceAxis?: "+x" | "-x" | "+y" | "-y" | "+z" | "-z";
+    plane?: "xz" | "xy" | "yz";
+    origDim?: number;
   } | null;
 
   // Undo/Redo
@@ -315,6 +327,7 @@ export interface CadStoreState {
   setAxisLock: (lock: AxisLock) => void;
   setPolygonSides: (sides: number) => void;
   setViewStyle: (style: ViewStyle) => void;
+  setViewportTheme: (theme: ViewportTheme) => void;
   setEdgeThickness: (px: number) => void;
   setParallelProjection: (p: boolean) => void;
   toggleGrid: () => void;
@@ -355,10 +368,18 @@ export interface CadStoreState {
   makeGroup: () => void;
   makeComponent: () => void;
   explodeSelection: () => void;
+  toggleLockSelected: () => void;
+  flipSelected: (axis: "x" | "y" | "z") => void;
+  hideSelected: () => void;
+  unhideAll: () => void;
+  snapSelectedToGround: () => void;
+  duplicateSelected: () => void;
 
   setInferenceInfo: (label: string, vcbValue?: string, vcbPrompt?: string) => void;
+  setLastPushPullDelta: (delta: number) => void;
   setLastCommandMeta: (meta: CadStoreState["lastCommandMeta"]) => void;
   applyVcbInput: (rawInput: string) => boolean;
+  loadStarterTemplate: (templateId: StarterTemplateId) => void;
 
   addScene: (scene: SavedSceneView) => void;
   deleteScene: (id: string) => void;
@@ -427,6 +448,7 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   axisLock: "none",
   polygonSides: 6,
   viewStyle: "shaded-textures",
+  viewportTheme: "sky",
   edgeThickness: 1,
   parallelProjection: false,
   showGrid: true,
@@ -454,6 +476,7 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   activeInferenceLabel: "Ready — Click any tool or press Space/L/R/C/P/M/B",
   vcbPrompt: "Measurements",
   vcbValue: "",
+  lastPushPullDelta: 1.0,
   lastCommandMeta: null,
 
   undoStack: [],
@@ -482,6 +505,7 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   setAxisLock: (axisLock) => set({ axisLock }),
   setPolygonSides: (polygonSides) => set({ polygonSides: Math.max(3, Math.min(24, polygonSides)) }),
   setViewStyle: (viewStyle) => set({ viewStyle }),
+  setViewportTheme: (viewportTheme) => set({ viewportTheme }),
   setEdgeThickness: (edgeThickness) => set({ edgeThickness }),
   setParallelProjection: (parallelProjection) => set({ parallelProjection }),
   toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
@@ -705,6 +729,92 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
     });
   },
 
+  toggleLockSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushUndo();
+    const setIds = new Set(s.selectedIds);
+    const anyUnlocked = s.entities.some((e) => setIds.has(e.id) && !e.locked);
+    set({
+      entities: s.entities.map((e) => (setIds.has(e.id) ? { ...e, locked: anyUnlocked } : e)),
+      statusMessage: anyUnlocked ? "Locked selected entity(ies)" : "Unlocked selected entity(ies)",
+    });
+  },
+
+  flipSelected: (axis) => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushUndo();
+    const setIds = new Set(s.selectedIds);
+    set({
+      entities: s.entities.map((e) => {
+        if (!setIds.has(e.id) || e.locked) return e;
+        const rot: [number, number, number] = [...e.rotation];
+        if (axis === "x") rot[0] += Math.PI;
+        if (axis === "y") rot[1] += Math.PI;
+        if (axis === "z") rot[2] += Math.PI;
+        return { ...e, rotation: rot };
+      }),
+      statusMessage: `Flipped selection along ${axis.toUpperCase()} axis`,
+    });
+  },
+
+  hideSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushUndo();
+    const setIds = new Set(s.selectedIds);
+    set({
+      entities: s.entities.map((e) => (setIds.has(e.id) ? { ...e, visible: false } : e)),
+      selectedIds: [],
+      statusMessage: `Hid ${setIds.size} entity(ies) — Use Unhide All in Outliner/Menu`,
+    });
+  },
+
+  unhideAll: () => {
+    const s = get();
+    s.pushUndo();
+    set({
+      entities: s.entities.map((e) => ({ ...e, visible: true })),
+      statusMessage: "Unhid all entities",
+    });
+  },
+
+  snapSelectedToGround: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushUndo();
+    const setIds = new Set(s.selectedIds);
+    set({
+      entities: s.entities.map((e) => {
+        if (!setIds.has(e.id) || e.locked) return e;
+        const halfH = (e.height * e.scale[1]) / 2;
+        return { ...e, position: [e.position[0], halfH, e.position[2]] };
+      }),
+      statusMessage: "Dropped selection flush to Ground Plane (Z=0)",
+    });
+  },
+
+  duplicateSelected: () => {
+    const s = get();
+    if (s.selectedIds.length === 0) return;
+    s.pushUndo();
+    const setIds = new Set(s.selectedIds);
+    const clones: CadEntity[] = s.entities
+      .filter((e) => setIds.has(e.id))
+      .map((e, idx) => ({
+        ...JSON.parse(JSON.stringify(e)),
+        id: `ent-dup-${Date.now().toString(36)}-${idx}`,
+        name: `${e.name} Copy`,
+        position: [e.position[0] + 0.6, e.position[1], e.position[2] + 0.6],
+      }));
+    set({
+      entities: [...s.entities, ...clones],
+      selectedIds: clones.map((c) => c.id),
+      statusMessage: `Duplicated ${clones.length} entity(ies)`,
+    });
+  },
+
   setInferenceInfo: (activeInferenceLabel, vcbValue, vcbPrompt) =>
     set((s) => ({
       activeInferenceLabel,
@@ -712,6 +822,7 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
       vcbPrompt: vcbPrompt !== undefined ? vcbPrompt : s.vcbPrompt,
     })),
 
+  setLastPushPullDelta: (lastPushPullDelta) => set({ lastPushPullDelta }),
   setLastCommandMeta: (lastCommandMeta) => set({ lastCommandMeta }),
 
   applyVcbInput: (rawInput) => {
@@ -802,14 +913,36 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
 
     s.pushUndo();
     if (meta?.type === "pushpull" || s.activeTool === "pushpull") {
-      const h = Math.max(0.05, Math.abs(val));
-      const baseBottom = target.position[1] - target.height / 2;
+      const axis: FaceAxis = meta?.faceAxis || "+y";
+      // In SketchUp, typing a number after Push/Pull sets the extrusion distance from the pre-drag face (or adds if no drag)
+      const origSize =
+        meta?.origDim ??
+        (axis === "+x" || axis === "-x" ? target.width : axis === "+z" || axis === "-z" ? target.depth : target.height);
+      const basePos = target.position;
+      const result = computeDirectionalPushPull(
+        {
+          width: axis === "+x" || axis === "-x" ? origSize : target.width,
+          height: axis === "+y" || axis === "-y" ? origSize : target.height,
+          depth: axis === "+z" || axis === "-z" ? origSize : target.depth,
+          position: basePos,
+          rotation: target.rotation,
+          scale: target.scale,
+        },
+        axis,
+        val
+      );
       s.updateEntity(target.id, {
         kind: "solid",
-        height: h,
-        position: [target.position[0], baseBottom + h / 2, target.position[2]],
+        width: result.width,
+        height: result.height,
+        depth: result.depth,
+        position: result.position,
       });
-      set({ statusMessage: `Extruded to exact height ${formatLength(h, s.units)}`, vcbValue: formatLength(h, s.units) });
+      set({
+        lastPushPullDelta: val,
+        statusMessage: `Push/Pull extruded ${formatLength(val, s.units)} along ${axis.toUpperCase()}`,
+        vcbValue: formatLength(val, s.units),
+      });
       return true;
     }
 
@@ -876,6 +1009,25 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
       redoStack: [],
       statusMessage: "Started new DrawUp workspace",
     }),
+
+  loadStarterTemplate: (templateId) => {
+    const ents = buildStarterTemplateEntities(templateId);
+    const names: Record<StarterTemplateId, string> = {
+      pavilion: "Pavilion_Concept_DrawUp",
+      residence: "Modern_Residence_DrawUp",
+      boardroom: "AV_Boardroom_DrawUp",
+      stage: "Live_Stage_Rig_DrawUp",
+      blank: "Untitled_Blank_DrawUp",
+    };
+    set({
+      projectName: names[templateId],
+      entities: ents,
+      selectedIds: [],
+      undoStack: [],
+      redoStack: [],
+      statusMessage: `Loaded "${names[templateId]}" template (${ents.length} objects)`,
+    });
+  },
 
   loadProjectData: (payload) =>
     set({

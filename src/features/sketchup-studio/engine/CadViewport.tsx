@@ -15,6 +15,14 @@ import {
   createEntityMaterial,
   createText3DSpriteTexture,
 } from "./GeometryBuilder";
+import {
+  buildFollowMePerimeterParts,
+  computeDirectionalPushPull,
+  computePlaneAlignedCircle,
+  computePlaneAlignedRect,
+  detectHitFace,
+  type FaceAxis,
+} from "./FaceOperations";
 
 export interface ViewportApi {
   getExportGroup: () => THREE.Group | null;
@@ -51,15 +59,23 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
   const raycasterRef = useRef<THREE.Raycaster>(new THREE.Raycaster());
   const groundPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
   const clickAnchorRef = useRef<THREE.Vector3 | null>(null);
+  const anchorNormalRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 1, 0));
+  const faceHighlightRef = useRef<THREE.Mesh | null>(null);
   const lineChainRef = useRef<[number, number, number][]>([]);
   const freehandPtsRef = useRef<[number, number, number][]>([]);
   const isDrawingFreehandRef = useRef(false);
   const pushPullDragRef = useRef<{
     entityId: string;
+    startX: number;
     startY: number;
+    axis: FaceAxis;
+    worldNormal: THREE.Vector3;
+    origWidth: number;
     origHeight: number;
-    origPosY: number;
-    baseBottom: number;
+    origDepth: number;
+    origPos: [number, number, number];
+    origRot: [number, number, number];
+    origScale: [number, number, number];
   } | null>(null);
   const moveDragRef = useRef<{
     entityId: string;
@@ -75,15 +91,21 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
   const scaleDragRef = useRef<{
     entityId: string;
     startX: number;
+    startY: number;
+    grip: [number, number, number]; // [sx, sy, sz]
     origScale: [number, number, number];
   } | null>(null);
   const marqueeRef = useRef<{ startX: number; startY: number; curX: number; curY: number } | null>(null);
+  const rightClickStartRef = useRef<{ x: number; y: number } | null>(null);
+  const vcbTypingRef = useRef<string>("");
   const walkKeysRef = useRef<Set<string>>(new Set());
   const clickCountRef = useRef<{ entityId: string; count: number; ts: number }>({
     entityId: "",
     count: 0,
     ts: 0,
   });
+
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string | null } | null>(null);
 
   const [snapCue, setSnapCue] = useState<{ x: number; y: number; color: string; label: string } | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{
@@ -260,6 +282,22 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     const gizGrp = new THREE.Group();
     scene.add(gizGrp);
     gizmosGroupRef.current = gizGrp;
+
+    // Face Hover Highlight Overlay (SketchUp blue stipple face indicator)
+    const faceHighlight = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({
+        color: "#0ea5e9",
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    faceHighlight.visible = false;
+    faceHighlight.renderOrder = 10;
+    scene.add(faceHighlight);
+    faceHighlightRef.current = faceHighlight;
 
     const handleResize = () => {
       if (!container || !rendererRef.current || !perspCamRef.current || !orthoCamRef.current) return;
@@ -447,9 +485,15 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     sun.intensity = 1.45 - store.shadowDarkness * 0.35;
     ambient.intensity = 0.85 - store.shadowDarkness * 0.45;
 
-    // Sky warmth based on style & hour
+    // Sky / Blueprint / Studio background based on theme, style & hour
     if (store.viewStyle === "hidden-line") {
       scene.background = new THREE.Color("#ffffff");
+    } else if (store.viewportTheme === "blueprint") {
+      scene.background = new THREE.Color("#0b1120");
+      sun.color.set("#f8fafc");
+    } else if (store.viewportTheme === "studio") {
+      scene.background = new THREE.Color("#f8fafc");
+      sun.color.set("#ffffff");
     } else if (store.sunHour < 7.5 || store.sunHour > 18.2) {
       scene.background = new THREE.Color("#dbeafe");
       sun.color.set("#fed7aa");
@@ -474,6 +518,7 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     store.sunMonth,
     store.shadowDarkness,
     store.viewStyle,
+    store.viewportTheme,
     store.showSectionPlane,
     store.sectionHeight,
   ]);
@@ -690,7 +735,7 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
         );
         gizGrp.add(new THREE.Box3Helper(boxOutline, 0x16a34a));
 
-        const gripGeom = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+        const gripGeom = new THREE.BoxGeometry(0.16, 0.16, 0.16);
         const gripMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
         for (const sx of [-1, 0, 1]) {
           for (const sy of [-1, 0, 1]) {
@@ -698,10 +743,38 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
               if (sx === 0 && sy === 0 && sz === 0) continue; // outer 26 grips + center cage
               const grip = new THREE.Mesh(gripGeom, gripMat);
               grip.position.set(cx + sx * hw, cy + sy * hh, cz + sz * hd);
+              grip.userData = { scaleGrip: [sx, sy, sz], entityId: entity.id };
               gizGrp.add(grip);
             }
           }
         }
+      }
+
+      // Draw 3D Protractor Ring when Rotate tool is active
+      if (isSelected && store.activeTool === "rotate") {
+        const rad = Math.max(1.2, Math.max(entity.width, entity.depth) * 0.75);
+        const ringGeom = new THREE.RingGeometry(rad * 0.9, rad, 48);
+        ringGeom.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: "#2563eb",
+          transparent: true,
+          opacity: 0.35,
+          side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(ringGeom, ringMat);
+        ring.position.set(entity.position[0], entity.position[1] + 0.02, entity.position[2]);
+        gizGrp.add(ring);
+
+        const tickPts: THREE.Vector3[] = [];
+        for (let i = 0; i < 24; i++) {
+          const a = (i / 24) * Math.PI * 2;
+          const inner = i % 2 === 0 ? rad * 0.84 : rad * 0.92;
+          tickPts.push(
+            new THREE.Vector3(entity.position[0] + Math.cos(a) * inner, entity.position[1] + 0.03, entity.position[2] + Math.sin(a) * inner),
+            new THREE.Vector3(entity.position[0] + Math.cos(a) * rad, entity.position[1] + 0.03, entity.position[2] + Math.sin(a) * rad)
+          );
+        }
+        gizGrp.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(tickPts), new THREE.LineBasicMaterial({ color: "#1d4ed8" })));
       }
     }
   }, [
@@ -737,6 +810,30 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
         st.redo();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && k === "d") {
+        e.preventDefault();
+        st.duplicateSelected();
+        return;
+      }
+
+      // Direct SketchUp-style VCB keyboard entry (numbers, '.', ',', '-', '*', '/', 'x', Enter, Backspace)
+      if (/^[0-9.,\-*/]$/.test(e.key) && st.activeTool !== "walk") {
+        vcbTypingRef.current += e.key;
+        st.setInferenceInfo(st.activeInferenceLabel, vcbTypingRef.current);
+        return;
+      }
+      if (e.key === "Backspace" && vcbTypingRef.current.length > 0) {
+        e.preventDefault();
+        vcbTypingRef.current = vcbTypingRef.current.slice(0, -1);
+        st.setInferenceInfo(st.activeInferenceLabel, vcbTypingRef.current);
+        return;
+      }
+      if (e.key === "Enter" && vcbTypingRef.current.length > 0) {
+        e.preventDefault();
+        st.applyVcbInput(vcbTypingRef.current);
+        vcbTypingRef.current = "";
+        return;
+      }
 
       if (e.key === "ArrowRight") {
         st.setAxisLock(st.axisLock === "x" ? "none" : "x");
@@ -748,6 +845,8 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
         clickAnchorRef.current = null;
         lineChainRef.current = [];
         freehandPtsRef.current = [];
+        vcbTypingRef.current = "";
+        setContextMenu(null);
         previewGroupRef.current?.clear();
         st.setAxisLock("none");
         st.setTool("select");
@@ -756,6 +855,9 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       } else if (e.shiftKey && k === "z") {
         e.preventDefault();
         st.triggerZoomExtents();
+      } else if (k === "g") {
+        e.preventDefault();
+        st.makeGroup();
       } else if (e.code === "Space") {
         e.preventDefault();
         st.setTool("select");
@@ -852,6 +954,22 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     const st = useCadStore.getState();
     const anchor = clickAnchorRef.current;
 
+    // Live Face Highlight Overlay for Push/Pull, Offset, Paint, FollowMe, and Surface Drawing
+    const fh = faceHighlightRef.current;
+    if (fh) {
+      const faceTools = new Set(["pushpull", "offset", "paint", "followme", "rect", "rotated-rect", "circle", "polygon"]);
+      const hitEnt = snap.hitEntityId ? st.entities.find((item) => item.id === snap.hitEntityId) : null;
+      if (hitEnt && faceTools.has(st.activeTool) && hitEnt.primitive !== "edge") {
+        const info = detectHitFace(snap.normal, hitEnt);
+        fh.visible = true;
+        fh.position.copy(info.faceCenter);
+        fh.rotation.copy(info.faceEuler);
+        fh.scale.set(info.faceSize[0], info.faceSize[1], 1);
+      } else {
+        fh.visible = false;
+      }
+    }
+
     if (st.activeTool === "line" && lineChainRef.current.length > 0) {
       const pts = [...lineChainRef.current.map((p) => new THREE.Vector3(...p)), snap.point];
       const lineGeom = new THREE.BufferGeometry().setFromPoints(pts);
@@ -870,41 +988,38 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     }
 
     if ((st.activeTool === "rect" || st.activeTool === "rotated-rect") && anchor) {
-      const minX = Math.min(anchor.x, snap.point.x);
-      const maxX = Math.max(anchor.x, snap.point.x);
-      const minZ = Math.min(anchor.z, snap.point.z);
-      const maxZ = Math.max(anchor.z, snap.point.z);
-      const y = anchor.y + 0.02;
-      const pts = [
-        new THREE.Vector3(minX, y, minZ),
-        new THREE.Vector3(maxX, y, minZ),
-        new THREE.Vector3(maxX, y, maxZ),
-        new THREE.Vector3(minX, y, maxZ),
-        new THREE.Vector3(minX, y, minZ),
-      ];
-      prev.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#0063A3" })));
-      const w = Math.max(0.05, maxX - minX);
-      const d = Math.max(0.05, maxZ - minZ);
-      const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, d),
-        new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.35, side: THREE.DoubleSide })
+      const rectInfo = computePlaneAlignedRect(anchor, snap.point, anchorNormalRef.current);
+      const boxPreview = new THREE.Mesh(
+        new THREE.BoxGeometry(rectInfo.width, rectInfo.height, rectInfo.depth),
+        new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.35 })
       );
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set((minX + maxX) / 2, y, (minZ + maxZ) / 2);
-      prev.add(plane);
-      st.setInferenceInfo(snap.label, `${formatLength(w, st.units)}, ${formatLength(d, st.units)}`, "Dimensions");
+      boxPreview.position.set(...rectInfo.position);
+      prev.add(boxPreview);
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(boxPreview.geometry),
+        new THREE.LineBasicMaterial({ color: "#0284c7" })
+      );
+      edges.position.copy(boxPreview.position);
+      prev.add(edges);
+      st.setInferenceInfo(
+        `${snap.label} (${rectInfo.plane.toUpperCase()} Plane)`,
+        `${formatLength(rectInfo.dimA, st.units)}, ${formatLength(rectInfo.dimB, st.units)}`,
+        "Dimensions"
+      );
       return;
     }
 
     if ((st.activeTool === "circle" || st.activeTool === "polygon") && anchor) {
       const rad = Math.max(0.1, anchor.distanceTo(snap.point));
       const sides = st.activeTool === "circle" ? 32 : st.polygonSides;
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= sides; i++) {
-        const a = (i / sides) * Math.PI * 2;
-        pts.push(new THREE.Vector3(anchor.x + Math.cos(a) * rad, anchor.y + 0.02, anchor.z + Math.sin(a) * rad));
-      }
-      prev.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#0063A3" })));
+      const aligned = computePlaneAlignedCircle(anchor, rad, anchorNormalRef.current);
+      const disc = new THREE.Mesh(
+        new THREE.CylinderGeometry(rad, rad, 0.03, sides),
+        new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.35 })
+      );
+      disc.position.set(...aligned.position);
+      disc.rotation.set(...aligned.rotation);
+      prev.add(disc);
       st.setInferenceInfo(snap.label, formatLength(rad, st.units), "Radius");
       return;
     }
@@ -921,7 +1036,12 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
 
   function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
     const st = useCadStore.getState();
-    if (e.button !== 0) return; // Middle / Right reserved for OrbitControls
+    setContextMenu(null);
+    if (e.button === 2) {
+      rightClickStartRef.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (e.button !== 0) return; // Middle reserved for OrbitControls
     if (st.activeTool === "orbit" || st.activeTool === "pan" || st.activeTool === "zoom" || st.activeTool === "walk") return;
 
     const snap = computeRaySnap(e.clientX, e.clientY);
@@ -984,16 +1104,72 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     if (st.activeTool === "pushpull") {
       if (snap?.hitEntityId) {
         const target = st.entities.find((item) => item.id === snap.hitEntityId);
-        if (target) {
+        if (target && !target.locked) {
+          const faceInfo = detectHitFace(snap.normal, target);
+          const now = Date.now();
+          const prev = clickCountRef.current;
+          const isDoubleClick = prev.entityId === target.id && now - prev.ts < 350;
+          clickCountRef.current = { entityId: target.id, count: isDoubleClick ? 2 : 1, ts: now };
+
           st.pushUndo();
           st.selectOnly(target.id);
+
+          // Double-click repeats exact last Push/Pull distance (classic SketchUp workflow!)
+          if (isDoubleClick && Math.abs(st.lastPushPullDelta) > 0.01) {
+            const res = computeDirectionalPushPull(
+              {
+                width: target.width,
+                height: target.height,
+                depth: target.depth,
+                position: target.position,
+                rotation: target.rotation,
+                scale: target.scale,
+              },
+              faceInfo.axis,
+              st.lastPushPullDelta
+            );
+            st.updateEntity(target.id, {
+              kind: "solid",
+              width: res.width,
+              height: res.height,
+              depth: res.depth,
+              position: res.position,
+            });
+            st.setLastCommandMeta({ type: "pushpull", entityId: target.id, faceAxis: faceInfo.axis });
+            st.setInferenceInfo(
+              `Repeated Push/Pull (${faceInfo.axis.toUpperCase()})`,
+              formatLength(res.appliedDelta, st.units),
+              "Distance"
+            );
+            return;
+          }
+
+          const origDim =
+            faceInfo.axis === "+x" || faceInfo.axis === "-x"
+              ? target.width
+              : faceInfo.axis === "+z" || faceInfo.axis === "-z"
+                ? target.depth
+                : target.height;
+
           pushPullDragRef.current = {
             entityId: target.id,
+            startX: e.clientX,
             startY: e.clientY,
+            axis: faceInfo.axis,
+            worldNormal: faceInfo.worldNormal.clone(),
+            origWidth: target.width,
             origHeight: target.height,
-            origPosY: target.position[1],
-            baseBottom: target.position[1] - target.height / 2,
+            origDepth: target.depth,
+            origPos: [...target.position],
+            origRot: [...target.rotation],
+            origScale: [...target.scale],
           };
+          st.setLastCommandMeta({
+            type: "pushpull",
+            entityId: target.id,
+            faceAxis: faceInfo.axis,
+            origDim,
+          });
         }
       }
       return;
@@ -1026,27 +1202,15 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       const targetId = snap?.hitEntityId || st.selectedIds[0];
       const target = st.entities.find((item) => item.id === targetId);
       if (target) {
-        const trimBand: CadEntity = {
-          id: `ent-fm-${Date.now().toString(36)}`,
-          name: `${target.name} Cornice Sweep`,
-          kind: "solid",
-          primitive: "box",
-          position: [target.position[0], target.position[1] + target.height / 2 + 0.09, target.position[2]],
-          rotation: [...target.rotation],
-          scale: [1, 1, 1],
-          width: target.width + 0.26,
-          depth: target.depth + 0.26,
-          height: 0.18,
-          materialId: st.activeMaterialId,
-          color: st.customColor || "#f8fafc",
-          opacity: 1,
-          castShadow: true,
-          receiveShadow: true,
-          tagId: target.tagId,
-          visible: true,
-        };
-        st.addEntity(trimBand, true);
-        st.setStatusMessage(`Follow-Me swept perimeter cornice around ${target.name}`);
+        const parts = buildFollowMePerimeterParts(
+          target,
+          0.16,
+          0.16,
+          st.activeMaterialId,
+          st.customColor || "#f8fafc"
+        );
+        st.addEntities(parts, true);
+        st.setStatusMessage(`Follow-Me swept hollow perimeter cornice around ${target.name}`);
       }
       return;
     }
@@ -1093,12 +1257,48 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     }
 
     if (st.activeTool === "scale") {
+      // Check if user clicked one of the 26 green scale grips first!
+      const container = mountRef.current;
+      const cam = activeCamRef.current;
+      const gizGrp = gizmosGroupRef.current;
+      if (container && cam && gizGrp && gizGrp.children.length > 0) {
+        const r = container.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - r.left) / r.width) * 2 - 1,
+          -((e.clientY - r.top) / r.height) * 2 + 1
+        );
+        raycasterRef.current.setFromCamera(ndc, cam);
+        const gripHits = raycasterRef.current.intersectObjects(gizGrp.children, false);
+        const gripHit = gripHits.find((h) => Array.isArray(h.object.userData?.scaleGrip));
+        if (gripHit) {
+          const targetId = gripHit.object.userData.entityId as string;
+          const target = st.entities.find((item) => item.id === targetId);
+          if (target && !target.locked) {
+            st.pushUndo();
+            scaleDragRef.current = {
+              entityId: target.id,
+              startX: e.clientX,
+              startY: e.clientY,
+              grip: gripHit.object.userData.scaleGrip as [number, number, number],
+              origScale: [...target.scale],
+            };
+            return;
+          }
+        }
+      }
+
       const targetId = snap?.hitEntityId || st.selectedIds[0];
       const target = st.entities.find((item) => item.id === targetId);
-      if (target) {
+      if (target && !target.locked) {
         st.pushUndo();
         st.selectOnly(target.id);
-        scaleDragRef.current = { entityId: target.id, startX: e.clientX, origScale: [...target.scale] };
+        scaleDragRef.current = {
+          entityId: target.id,
+          startX: e.clientX,
+          startY: e.clientY,
+          grip: [1, 1, 1],
+          origScale: [...target.scale],
+        };
       }
       return;
     }
@@ -1191,24 +1391,22 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     if (st.activeTool === "rect" || st.activeTool === "rotated-rect") {
       if (!clickAnchorRef.current) {
         clickAnchorRef.current = snap.point.clone();
+        anchorNormalRef.current = snap.normal.clone();
       } else {
         const a = clickAnchorRef.current;
         const b = snap.point;
-        const w = Math.max(0.2, Math.abs(b.x - a.x));
-        const d = Math.max(0.2, Math.abs(b.z - a.z));
-        const cx = (a.x + b.x) / 2;
-        const cz = (a.z + b.z) / 2;
+        const rectInfo = computePlaneAlignedRect(a, b, anchorNormalRef.current);
         const rectEnt: CadEntity = {
           id: `ent-rect-${Date.now().toString(36)}`,
-          name: "Planar Rectangle",
+          name: rectInfo.plane === "xz" ? "Planar Rectangle" : "Wall Face Rectangle",
           kind: "face",
           primitive: "box",
-          position: [cx, a.y + 0.03, cz],
+          position: rectInfo.position,
           rotation: [0, st.activeTool === "rotated-rect" ? 0.35 : 0, 0],
           scale: [1, 1, 1],
-          width: w,
-          depth: d,
-          height: 0.06,
+          width: rectInfo.width,
+          depth: rectInfo.depth,
+          height: rectInfo.height,
           materialId: "mat-white",
           color: "#f8fafc",
           opacity: 1,
@@ -1218,8 +1416,12 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
           visible: true,
         };
         st.addEntity(rectEnt, true);
-        st.setLastCommandMeta({ type: "rect", entityId: rectEnt.id });
-        st.setInferenceInfo("Face created — Type exact size (e.g. 4,3) or press P for Push/Pull", `${formatLength(w, st.units)}, ${formatLength(d, st.units)}`, "Dimensions");
+        st.setLastCommandMeta({ type: "rect", entityId: rectEnt.id, plane: rectInfo.plane });
+        st.setInferenceInfo(
+          "Face created — Type exact size (e.g. 4,3) or press P for Push/Pull",
+          `${formatLength(rectInfo.dimA, st.units)}, ${formatLength(rectInfo.dimB, st.units)}`,
+          "Dimensions"
+        );
         clickAnchorRef.current = null;
         previewGroupRef.current?.clear();
       }
@@ -1229,21 +1431,23 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     if (st.activeTool === "circle" || st.activeTool === "polygon") {
       if (!clickAnchorRef.current) {
         clickAnchorRef.current = snap.point.clone();
+        anchorNormalRef.current = snap.normal.clone();
       } else {
         const a = clickAnchorRef.current;
         const rad = Math.max(0.15, a.distanceTo(snap.point));
         const isCircle = st.activeTool === "circle";
+        const aligned = computePlaneAlignedCircle(a, rad, anchorNormalRef.current);
         const ent: CadEntity = {
           id: `ent-cir-${Date.now().toString(36)}`,
           name: isCircle ? "Circle Face" : `${st.polygonSides}-Sided Polygon`,
           kind: "face",
           primitive: isCircle ? "cylinder" : "polygon",
-          position: [a.x, a.y + 0.03, a.z],
-          rotation: [0, 0, 0],
+          position: aligned.position,
+          rotation: aligned.rotation,
           scale: [1, 1, 1],
           width: rad * 2,
           depth: rad * 2,
-          height: 0.06,
+          height: 0.05,
           radius: rad,
           sides: isCircle ? 28 : st.polygonSides,
           materialId: "mat-white",
@@ -1353,22 +1557,59 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
   function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const st = useCadStore.getState();
 
-    // Push/Pull live drag
+    // Push/Pull live directional drag (camera-projected along face normal)
     if (pushPullDragRef.current) {
       const d = pushPullDragRef.current;
-      const deltaMeters = (d.startY - e.clientY) * 0.035;
-      const newH = Math.max(0.06, d.origHeight + deltaMeters);
+      const cam = activeCamRef.current;
+      let deltaMeters = (d.startY - e.clientY) * 0.035;
+      if (cam) {
+        const originP = new THREE.Vector3(...d.origPos).project(cam);
+        const tipP = new THREE.Vector3(...d.origPos).add(d.worldNormal).project(cam);
+        const screenDir = new THREE.Vector2(tipP.x - originP.x, -(tipP.y - originP.y));
+        if (screenDir.lengthSq() > 0.0001) {
+          screenDir.normalize();
+          const mouseDelta = new THREE.Vector2(e.clientX - d.startX, e.clientY - d.startY);
+          deltaMeters = mouseDelta.dot(screenDir) * 0.035;
+        }
+      }
+
+      const res = computeDirectionalPushPull(
+        {
+          width: d.origWidth,
+          height: d.origHeight,
+          depth: d.origDepth,
+          position: d.origPos,
+          rotation: d.origRot,
+          scale: d.origScale,
+        },
+        d.axis,
+        deltaMeters
+      );
+
       st.updateEntity(d.entityId, {
         kind: "solid",
-        height: newH,
-        position: [
-          st.entities.find((item) => item.id === d.entityId)?.position[0] || 0,
-          d.baseBottom + newH / 2,
-          st.entities.find((item) => item.id === d.entityId)?.position[2] || 0,
-        ],
+        width: res.width,
+        height: res.height,
+        depth: res.depth,
+        position: res.position,
       });
-      st.setLastCommandMeta({ type: "pushpull", entityId: d.entityId });
-      st.setInferenceInfo("Push/Pull — Release or type exact height", formatLength(newH, st.units), "Distance");
+      st.setLastPushPullDelta(res.appliedDelta);
+      st.setLastCommandMeta({
+        type: "pushpull",
+        entityId: d.entityId,
+        faceAxis: d.axis,
+        origDim:
+          d.axis === "+x" || d.axis === "-x"
+            ? d.origWidth
+            : d.axis === "+z" || d.axis === "-z"
+              ? d.origDepth
+              : d.origHeight,
+      });
+      st.setInferenceInfo(
+        `Push/Pull (${d.axis.toUpperCase()}) — Release or type exact distance`,
+        formatLength(res.appliedDelta, st.units),
+        "Distance"
+      );
       return;
     }
 
@@ -1398,29 +1639,34 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       return;
     }
 
-    // Rotate live drag
+    // Rotate live drag (Shift snaps to 15° increments)
     if (rotateDragRef.current) {
       const r = rotateDragRef.current;
-      const deg = Math.round((e.clientX - r.startX) * 0.6);
+      const rawDeg = Math.round((e.clientX - r.startX) * 0.6);
+      const deg = e.shiftKey ? Math.round(rawDeg / 15) * 15 : rawDeg;
       const rad = r.origRotY + (deg * Math.PI) / 180;
       const target = st.entities.find((item) => item.id === r.entityId);
       if (target) {
         st.updateEntity(r.entityId, { rotation: [target.rotation[0], rad, target.rotation[2]] });
         st.setLastCommandMeta({ type: "rotate", entityId: r.entityId });
-        st.setInferenceInfo("Rotating around Z Axis", `${deg}°`, "Angle");
+        st.setInferenceInfo(e.shiftKey ? "Rotating (15° Snap)" : "Rotating around Z Axis (Hold Shift for 15° snap)", `${deg}°`, "Angle");
       }
       return;
     }
 
-    // Scale live drag
+    // Scale live drag (axis-specific when dragging a face/edge grip, uniform on corner grip)
     if (scaleDragRef.current) {
       const sc = scaleDragRef.current;
-      const factor = Math.max(0.15, Math.min(5, 1 + (e.clientX - sc.startX) * 0.008));
-      st.updateEntity(sc.entityId, {
-        scale: [sc.origScale[0] * factor, sc.origScale[1] * factor, sc.origScale[2] * factor],
-      });
+      const [gx, gy, gz] = sc.grip;
+      const deltaPx = (e.clientX - sc.startX) * 0.008 - (e.clientY - sc.startY) * 0.004;
+      const factor = Math.max(0.15, Math.min(5, 1 + deltaPx));
+      const sx = gx !== 0 ? sc.origScale[0] * factor : sc.origScale[0];
+      const sy = gy !== 0 ? sc.origScale[1] * factor : sc.origScale[1];
+      const sz = gz !== 0 ? sc.origScale[2] * factor : sc.origScale[2];
+      st.updateEntity(sc.entityId, { scale: [sx, sy, sz] });
       st.setLastCommandMeta({ type: "scale", entityId: sc.entityId });
-      st.setInferenceInfo("Scaling proportionally", factor.toFixed(2), "Scale");
+      const activeAxes = [gx !== 0 ? "X" : "", gy !== 0 ? "Y" : "", gz !== 0 ? "Z" : ""].filter(Boolean).join("+");
+      st.setInferenceInfo(`Scaling (${activeAxes || "Uniform"})`, factor.toFixed(2), "Scale");
       return;
     }
 
@@ -1472,8 +1718,26 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     }
   }
 
-  function handlePointerUp() {
+  function handlePointerUp(e: React.PointerEvent<HTMLDivElement>) {
     const st = useCadStore.getState();
+
+    // Show SketchUp-style right-click context menu on clean right-click (not orbit pan drag)
+    if (e.button === 2 && rightClickStartRef.current && mountRef.current) {
+      const dx = Math.abs(e.clientX - rightClickStartRef.current.x);
+      const dy = Math.abs(e.clientY - rightClickStartRef.current.y);
+      rightClickStartRef.current = null;
+      if (dx < 5 && dy < 5) {
+        const snap = computeRaySnap(e.clientX, e.clientY);
+        const rect = mountRef.current.getBoundingClientRect();
+        if (snap?.hitEntityId) st.selectOnly(snap.hitEntityId);
+        setContextMenu({
+          x: Math.min(rect.width - 190, Math.max(8, e.clientX - rect.left)),
+          y: Math.min(rect.height - 260, Math.max(8, e.clientY - rect.top)),
+          entityId: snap?.hitEntityId || null,
+        });
+      }
+      return;
+    }
 
     if (pushPullDragRef.current) {
       pushPullDragRef.current = null;
@@ -1617,6 +1881,97 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       {store.activeTool === "walk" && (
         <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-3 py-1.5 rounded-lg bg-slate-900/85 text-white text-xs">
           First-Person Walk: <strong>WASD / Arrow Keys</strong> to walk • <strong>Middle Drag</strong> to look around
+        </div>
+      )}
+
+      {/* Right-Click SketchUp Context Menu */}
+      {contextMenu && (
+        <div
+          className="absolute z-40 w-48 rounded-xl bg-slate-900/95 backdrop-blur border border-slate-700 shadow-2xl py-1.5 text-xs text-slate-100"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          {contextMenu.entityId ? (
+            <>
+              <button
+                onClick={() => { store.makeGroup(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20 flex items-center justify-between"
+              >
+                <span>Make Group</span><kbd className="text-[10px] text-slate-400">G</kbd>
+              </button>
+              <button
+                onClick={() => { store.makeComponent(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Make Component
+              </button>
+              <button
+                onClick={() => { store.explodeSelection(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Explode
+              </button>
+              <div className="my-1 border-t border-slate-800" />
+              <button
+                onClick={() => { store.duplicateSelected(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20 flex items-center justify-between"
+              >
+                <span>Duplicate</span><kbd className="text-[10px] text-slate-400">Ctrl+D</kbd>
+              </button>
+              <button
+                onClick={() => { store.snapSelectedToGround(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Drop to Ground (Z=0)
+              </button>
+              <button
+                onClick={() => { store.flipSelected("y"); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Flip 180° Along Y
+              </button>
+              <button
+                onClick={() => { store.toggleLockSelected(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Lock / Unlock
+              </button>
+              <button
+                onClick={() => { store.hideSelected(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Hide Entity
+              </button>
+              <div className="my-1 border-t border-slate-800" />
+              <button
+                onClick={() => { store.deleteEntities(store.selectedIds); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left text-rose-400 hover:bg-rose-500/20 flex items-center justify-between"
+              >
+                <span>Erase</span><kbd className="text-[10px]">Del</kbd>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                onClick={() => { store.unhideAll(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Unhide All Entities
+              </button>
+              <button
+                onClick={() => { store.triggerZoomExtents(); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20 flex items-center justify-between"
+              >
+                <span>Zoom Extents</span><kbd className="text-[10px] text-slate-400">Shift+Z</kbd>
+              </button>
+              <button
+                onClick={() => { store.triggerStandardView("iso"); setContextMenu(null); }}
+                className="w-full px-3 py-1.5 text-left hover:bg-sky-500/20"
+              >
+                Reset Iso View
+              </button>
+            </>
+          )}
         </div>
       )}
 

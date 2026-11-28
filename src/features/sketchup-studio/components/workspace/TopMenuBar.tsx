@@ -22,7 +22,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCadStore } from "../../store/useCadStore";
+import { useCadStore, type ViewportTheme } from "../../store/useCadStore";
+import { STARTER_TEMPLATES } from "../../data/starterTemplates";
+import { BuildGridLogo } from "@/components/BuildGridLogo";
 import { performCsgOperation } from "../../engine/GeometryBuilder";
 import type { ViewportApi } from "../../engine/CadViewport";
 import {
@@ -45,7 +47,7 @@ interface TopMenuBarProps {
 
 export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: TopMenuBarProps) {
   const store = useCadStore();
-  const [openMenu, setOpenMenu] = useState<"file" | "views" | "solid" | "saved" | null>(null);
+  const [openMenu, setOpenMenu] = useState<"file" | "views" | "solid" | "saved" | "templates" | null>(null);
   const [savedList, setSavedList] = useState<{ projectName: string; savedAt: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -92,31 +94,33 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
   }
 
   return (
-    <header className="h-11 bg-white border-b border-slate-200 px-2.5 flex items-center justify-between gap-2 text-xs text-slate-800 shrink-0 z-30">
+    <header className="h-11 bg-[#0f172a] border-b border-slate-800 px-2.5 flex items-center justify-between gap-2 text-xs text-slate-100 shrink-0 z-30">
       {/* Left Brand + Menus */}
       <div className="flex items-center gap-2 min-w-0">
         <button
           onClick={() => store.setMode("portal")}
-          className="flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-sky-50 font-extrabold text-[#0063A3] shrink-0"
-          title="Switch to DrawUp Product Portal & Catalog"
+          className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-slate-800 font-extrabold text-white shrink-0"
+          title="DrawUp Product Portal & Overview"
         >
-          <span className="w-6 h-6 rounded bg-[#0063A3] text-white flex items-center justify-center shadow-sm">
-            <Box className="w-3.5 h-3.5" />
+          <BuildGridLogo size={24} />
+          <span className="tracking-tight text-sm bg-gradient-to-r from-sky-400 to-cyan-300 bg-clip-text text-transparent">
+            DrawUp 3D
           </span>
-          <span className="tracking-tight text-sm">DrawUp</span>
-          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-100 text-[#0063A3]">Web CAD</span>
+          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/30 text-sky-300">
+            CAD
+          </span>
         </button>
 
         {/* File Dropdown */}
         <div className="relative">
           <button
             onClick={() => setOpenMenu(openMenu === "file" ? null : "file")}
-            className="px-2 py-1 rounded hover:bg-slate-100 font-medium inline-flex items-center gap-1"
+            className="px-2 py-1 rounded hover:bg-slate-800 font-medium inline-flex items-center gap-1 text-slate-200"
           >
             File <ChevronDown className="w-3 h-3" />
           </button>
           {openMenu === "file" && (
-            <div className="absolute left-0 top-full mt-1 w-60 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-50 text-xs">
+            <div className="absolute left-0 top-full mt-1 w-60 bg-[#0f172a] border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs text-slate-100">
               <button
                 onClick={() => { store.resetNewProject(); setOpenMenu(null); }}
                 className="w-full px-3 py-1.5 text-left hover:bg-slate-50 flex items-center gap-2"
@@ -337,13 +341,44 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
           )}
         </div>
 
+        {/* Templates Dropdown */}
+        <div className="relative">
+          <button
+            onClick={() => setOpenMenu(openMenu === "templates" ? null : "templates")}
+            className="px-2 py-1 rounded hover:bg-slate-800 font-medium inline-flex items-center gap-1 text-emerald-300"
+          >
+            Templates <ChevronDown className="w-3 h-3" />
+          </button>
+          {openMenu === "templates" && (
+            <div className="absolute left-0 top-full mt-1 w-64 bg-[#0f172a] border border-slate-700 rounded-xl shadow-2xl py-1.5 z-50 text-xs text-slate-100">
+              <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Starter 3D Templates</div>
+              {STARTER_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  onClick={() => {
+                    store.loadStarterTemplate(tpl.id);
+                    setOpenMenu(null);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-800 flex items-start gap-2"
+                >
+                  <span className="w-2 h-2 rounded-full mt-1 shrink-0" style={{ backgroundColor: tpl.accent }} />
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-slate-100">{tpl.name}</span>
+                    <span className="block text-[10px] text-slate-400">{tpl.subtitle}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Undo / Redo */}
-        <div className="flex items-center border-l border-slate-200 pl-2 gap-1">
+        <div className="flex items-center border-l border-slate-700 pl-2 gap-1">
           <button
             onClick={() => store.undo()}
             disabled={store.undoStack.length === 0}
             title="Undo (Ctrl+Z)"
-            className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30"
+            className="p-1.5 rounded hover:bg-slate-800 disabled:opacity-30"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -351,14 +386,14 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
             onClick={() => store.redo()}
             disabled={store.redoStack.length === 0}
             title="Redo (Ctrl+Y)"
-            className="p-1.5 rounded hover:bg-slate-100 disabled:opacity-30"
+            className="p-1.5 rounded hover:bg-slate-800 disabled:opacity-30"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
           <button
             onClick={() => store.triggerZoomExtents()}
             title="Zoom Extents (Shift+Z)"
-            className="p-1.5 rounded hover:bg-slate-100"
+            className="p-1.5 rounded hover:bg-slate-800"
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
@@ -368,18 +403,34 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
         <input
           value={store.projectName}
           onChange={(e) => store.setProjectName(e.target.value)}
-          className="ml-1 px-2 py-1 rounded border border-transparent hover:border-slate-300 focus:border-[#0063A3] focus:outline-none font-semibold text-slate-700 w-44 bg-transparent truncate"
+          className="ml-1 px-2 py-1 rounded border border-transparent hover:border-slate-700 focus:border-sky-500 focus:outline-none font-semibold text-slate-100 w-40 bg-transparent truncate"
           title="Rename DrawUp Project"
         />
       </div>
 
       {/* Right Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {/* Viewport Theme Switcher */}
+        <div className="hidden xl:flex items-center rounded-lg border border-slate-700 bg-slate-900/70 p-0.5 text-[10px] font-semibold">
+          {(["sky", "blueprint", "studio"] as ViewportTheme[]).map((vt) => (
+            <button
+              key={vt}
+              onClick={() => store.setViewportTheme(vt)}
+              className={`px-2 py-0.5 rounded capitalize transition ${
+                store.viewportTheme === vt ? "bg-sky-500 text-white" : "text-slate-400 hover:text-white"
+              }`}
+              title={`Switch 3D Viewport Theme to ${vt}`}
+            >
+              {vt}
+            </button>
+          ))}
+        </div>
+
         <button
           onClick={() => store.setMode("portal")}
-          className="px-2.5 py-1 rounded-md border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700 inline-flex items-center gap-1"
+          className="px-2.5 py-1 rounded-md border border-slate-700 hover:bg-slate-800 font-semibold text-slate-200 inline-flex items-center gap-1"
         >
-          <HelpCircle className="w-3.5 h-3.5 text-[#0063A3]" /> Portal
+          <HelpCircle className="w-3.5 h-3.5 text-sky-400" /> Portal
         </button>
 
         <button
@@ -387,14 +438,14 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
             store.requestScreenshot();
             store.setShowAiModal(true);
           }}
-          className="px-2.5 py-1 rounded-md bg-gradient-to-r from-[#0063A3] to-indigo-600 text-white font-semibold hover:opacity-95 inline-flex items-center gap-1 shadow-sm"
+          className="px-2.5 py-1 rounded-md bg-gradient-to-r from-sky-500 to-purple-600 text-white font-semibold hover:opacity-95 inline-flex items-center gap-1 shadow-sm"
         >
-          <Sparkles className="w-3.5 h-3.5" /> DrawUp AI Studio
+          <Sparkles className="w-3.5 h-3.5" /> DrawUp AI
         </button>
 
         <button
           onClick={handleSaveLocal}
-          className="px-2.5 py-1 rounded-md bg-[#0063A3] hover:bg-[#004f82] text-white font-semibold inline-flex items-center gap-1"
+          className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-500 text-white font-semibold inline-flex items-center gap-1"
         >
           <Save className="w-3.5 h-3.5" /> Save
         </button>

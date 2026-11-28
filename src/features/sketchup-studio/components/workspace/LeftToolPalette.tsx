@@ -117,7 +117,7 @@ export function LeftToolPalette() {
   const [flyoutId, setFlyoutId] = useState<string | null>(null);
 
   return (
-    <aside className="w-12 bg-white border-r border-slate-200 flex flex-col items-center py-2 gap-1 shrink-0 z-20 select-none">
+    <aside className="w-12 bg-[#0f172a] border-r border-slate-800 flex flex-col items-center py-2 gap-1 shrink-0 z-20 select-none">
       {TOOL_GROUPS.map((grp) => {
         const isGroupActive =
           activeTool === grp.id || (grp.subTools?.some((sub) => sub.id === activeTool) ?? false);
@@ -142,8 +142,8 @@ export function LeftToolPalette() {
               title={`${grp.label}${grp.shortcut ? ` (${grp.shortcut})` : ""}`}
               className={`w-9 h-9 rounded-lg flex items-center justify-center transition relative ${
                 isGroupActive || isSectionActive
-                  ? "bg-[#0063A3] text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  ? "bg-sky-500 text-white shadow-md shadow-sky-500/25"
+                  : "text-slate-300 hover:bg-slate-800 hover:text-sky-300"
               }`}
             >
               {grp.icon}
@@ -153,7 +153,7 @@ export function LeftToolPalette() {
             </button>
 
             {grp.subTools && flyoutId === grp.id && (
-              <div className="absolute left-full top-0 ml-1.5 bg-white border border-slate-200 rounded-xl shadow-xl p-1.5 w-48 z-50 space-y-0.5">
+              <div className="absolute left-full top-0 ml-1.5 bg-[#0f172a] border border-slate-700 rounded-xl shadow-2xl p-1.5 w-48 z-50 space-y-0.5">
                 {grp.subTools.map((sub) => (
                   <button
                     key={sub.id}
@@ -163,8 +163,8 @@ export function LeftToolPalette() {
                     }}
                     className={`w-full px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between ${
                       activeTool === sub.id
-                        ? "bg-[#0063A3] text-white font-semibold"
-                        : "text-slate-700 hover:bg-sky-50"
+                        ? "bg-sky-500 text-white font-semibold"
+                        : "text-slate-200 hover:bg-slate-800"
                     }`}
                   >
                     <span className="inline-flex items-center gap-2">
