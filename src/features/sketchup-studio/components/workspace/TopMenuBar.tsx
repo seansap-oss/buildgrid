@@ -50,6 +50,7 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
   const [openMenu, setOpenMenu] = useState<"file" | "views" | "solid" | "saved" | "templates" | null>(null);
   const [savedList, setSavedList] = useState<{ projectName: string; savedAt: string }[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const blueprintInputRef = useRef<HTMLInputElement | null>(null);
 
   async function handleOpenSavedList() {
     const list = await listSavedProjects();
@@ -403,13 +404,74 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
         <input
           value={store.projectName}
           onChange={(e) => store.setProjectName(e.target.value)}
-          className="ml-1 px-2 py-1 rounded border border-transparent hover:border-slate-700 focus:border-sky-500 focus:outline-none font-semibold text-slate-100 w-40 bg-transparent truncate"
+          className="ml-1 px-2 py-1 rounded border border-transparent hover:border-slate-700 focus:border-sky-500 focus:outline-none font-semibold text-slate-100 w-24 xl:w-40 min-w-0 bg-transparent truncate"
           title="Rename DrawUp Project"
         />
       </div>
 
       {/* Right Actions */}
       <div className="flex items-center gap-1.5 shrink-0">
+        {/* 2D Floor Plan <-> 3D Model Toggle (Floorplanner / Planner 5D style) */}
+        <div className="flex items-center rounded-lg border border-slate-700 bg-slate-900/90 p-0.5 text-[10px] font-bold">
+          <button
+            onClick={() => store.setViewMode("2d")}
+            className={`px-2 py-0.5 rounded transition ${
+              store.viewMode === "2d" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+            }`}
+            title="Switch to 2D Floor Plan Mode with Auto-Dimensions & Room Areas"
+          >
+            2D Plan
+          </button>
+          <button
+            onClick={() => store.setViewMode("3d")}
+            className={`px-2 py-0.5 rounded transition ${
+              store.viewMode === "3d" ? "bg-sky-500 text-white" : "text-slate-300 hover:text-white"
+            }`}
+            title="Switch to 3D Modeling Mode"
+          >
+            3D Model
+          </button>
+        </div>
+
+        {/* Multi-Floor Level Switcher */}
+        <div className="hidden lg:flex items-center rounded-lg border border-slate-700 bg-slate-900/70 p-0.5 text-[10px] font-semibold">
+          {[
+            { id: 0, label: "L1" },
+            { id: 1, label: "L2" },
+            { id: 2, label: "Roof" },
+          ].map((lvl) => (
+            <button
+              key={lvl.id}
+              onClick={() => store.setActiveFloor(lvl.id)}
+              className={`px-2 py-0.5 rounded transition ${
+                store.activeFloor === lvl.id ? "bg-purple-500 text-white" : "text-slate-400 hover:text-white"
+              }`}
+              title={`Draw on ${lvl.label} (${lvl.id * 3}m elevation)`}
+            >
+              {lvl.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Trace Blueprint Underlay */}
+        <button
+          onClick={() => {
+            if (store.blueprintUnderlay) {
+              store.setBlueprintUnderlay(null);
+            } else {
+              blueprintInputRef.current?.click();
+            }
+          }}
+          className={`hidden md:inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-semibold ${
+            store.blueprintUnderlay
+              ? "border-amber-500/60 bg-amber-500/20 text-amber-300"
+              : "border-slate-700 hover:bg-slate-800 text-slate-300"
+          }`}
+          title={store.blueprintUnderlay ? "Clear Blueprint Underlay" : "Upload PNG/JPG Floor Plan to Trace"}
+        >
+          <Upload className="w-3 h-3" /> {store.blueprintUnderlay ? "Clear Plan" : "Trace Plan"}
+        </button>
+
         {/* Viewport Theme Switcher */}
         <div className="hidden xl:flex items-center rounded-lg border border-slate-700 bg-slate-900/70 p-0.5 text-[10px] font-semibold">
           {(["sky", "blueprint", "studio"] as ViewportTheme[]).map((vt) => (
@@ -426,11 +488,20 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
           ))}
         </div>
 
-        <button
-          onClick={() => store.setMode("portal")}
-          className="px-2.5 py-1 rounded-md border border-slate-700 hover:bg-slate-800 font-semibold text-slate-200 inline-flex items-center gap-1"
+        <a
+          href="/flow-editor"
+          className="px-2.5 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 font-semibold text-emerald-300 inline-flex items-center gap-1"
+          title="Switch to Flow Editor (2D/3D Floorplanner)"
         >
-          <HelpCircle className="w-3.5 h-3.5 text-sky-400" /> Portal
+          Flow Editor
+        </a>
+
+        <button
+          onClick={() => store.setShowHelpModal(true)}
+          className="px-2.5 py-1 rounded-md border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 font-semibold text-sky-300 inline-flex items-center gap-1"
+          title="Open Step-by-Step House & Floor Plan Guide"
+        >
+          <HelpCircle className="w-3.5 h-3.5 text-sky-400" /> Help &amp; Guide
         </button>
 
         <button
@@ -476,6 +547,34 @@ export function TopMenuBar({ viewportApiRef, onSendToBuildGrid, onCloseEmbed }: 
           </button>
         )}
       </div>
+
+      {/* Hidden Blueprint Image Underlay importer */}
+      <input
+        ref={blueprintInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (typeof reader.result === "string") {
+              store.setBlueprintUnderlay({
+                url: reader.result,
+                width: 16,
+                depth: 12,
+                opacity: 0.65,
+                visible: true,
+              });
+              store.setViewMode("2d");
+              store.setStatusMessage(`Loaded blueprint underlay "${file.name}" — Use Wall (W) to trace`);
+            }
+          };
+          reader.readAsDataURL(file);
+          e.target.value = "";
+        }}
+      />
 
       {/* Hidden JSON importer */}
       <input

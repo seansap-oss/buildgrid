@@ -23,6 +23,13 @@ import {
   detectHitFace,
   type FaceAxis,
 } from "./FaceOperations";
+import {
+  buildHollowOffsetWalls,
+  buildOpeningInsertEntity,
+  buildWallEntity,
+  snapWallEndpoint,
+} from "./FloorPlanTools";
+import { WAREHOUSE_ASSETS, instantiateWarehouseAsset } from "../data/warehouseAssets";
 
 export interface ViewportApi {
   getExportGroup: () => THREE.Group | null;
@@ -61,6 +68,7 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
   const clickAnchorRef = useRef<THREE.Vector3 | null>(null);
   const anchorNormalRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 1, 0));
   const faceHighlightRef = useRef<THREE.Mesh | null>(null);
+  const blueprintMeshRef = useRef<THREE.Mesh | null>(null);
   const lineChainRef = useRef<[number, number, number][]>([]);
   const freehandPtsRef = useRef<[number, number, number][]>([]);
   const isDrawingFreehandRef = useRef(false);
@@ -106,6 +114,10 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
   });
 
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entityId: string | null } | null>(null);
+  const [dismissedWelcome, setDismissedWelcome] = useState(false);
+  const [planLabels, setPlanLabels] = useState<
+    { id: string; x: number; y: number; text: string; kind: "wall" | "area" | "door" }[]
+  >([]);
 
   const [snapCue, setSnapCue] = useState<{ x: number; y: number; color: string; label: string } | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{
@@ -410,7 +422,7 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     };
   }, []);
 
-  // Switch between Perspective and Parallel Projection
+  // Switch between Perspective and Parallel Projection + 2D Floor Plan Mode lock
   useEffect(() => {
     const renderer = rendererRef.current;
     const persp = perspCamRef.current;
@@ -424,8 +436,70 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     next.quaternion.copy(prev.quaternion);
     activeCamRef.current = next;
     controls.object = next;
+    controls.enableRotate = store.viewMode !== "2d";
     controls.update();
-  }, [store.parallelProjection]);
+  }, [store.parallelProjection, store.viewMode]);
+
+  // Blueprint Underlay Plane (Trace over uploaded PNG/JPG floor plan)
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (blueprintMeshRef.current) {
+      scene.remove(blueprintMeshRef.current);
+      blueprintMeshRef.current.geometry.dispose();
+      blueprintMeshRef.current = null;
+    }
+    const bp = store.blueprintUnderlay;
+    if (!bp || !bp.visible) return;
+    const loader = new THREE.TextureLoader();
+    loader.load(bp.url, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(bp.width, bp.depth),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: bp.opacity, depthWrite: false })
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = 0.002;
+      scene.add(mesh);
+      blueprintMeshRef.current = mesh;
+    });
+  }, [store.blueprintUnderlay]);
+
+  // Compute 2D Floor Plan auto-dimension & room area labels when in 2D mode
+  useEffect(() => {
+    if (store.viewMode !== "2d") {
+      setPlanLabels([]);
+      return;
+    }
+    const updateLabels = () => {
+      const container = mountRef.current;
+      const cam = activeCamRef.current;
+      if (!container || !cam) return;
+      const rect = container.getBoundingClientRect();
+      const labels: { id: string; x: number; y: number; text: string; kind: "wall" | "area" | "door" }[] = [];
+      for (const e of store.entities) {
+        if (!e.visible) continue;
+        const p = new THREE.Vector3(...e.position).project(cam);
+        if (p.z > 1) continue;
+        const x = ((p.x + 1) / 2) * rect.width;
+        const y = ((-p.y + 1) / 2) * rect.height;
+        if (e.wallSubtype === "wall") {
+          labels.push({ id: e.id, x, y, text: formatLength(e.width * e.scale[0], store.units), kind: "wall" });
+        } else if (e.wallSubtype === "door") {
+          labels.push({ id: e.id, x, y, text: "Door", kind: "door" });
+        } else if (e.kind === "face" || (e.width >= 1.5 && e.depth >= 1.5 && e.height <= 0.4)) {
+          const areaM2 = e.width * e.scale[0] * (e.depth * e.scale[2]);
+          const areaText =
+            store.units === "arch" ? `${(areaM2 * 10.7639).toFixed(0)} ft²` : `${areaM2.toFixed(1)} m²`;
+          labels.push({ id: e.id, x, y, text: areaText, kind: "area" });
+        }
+      }
+      setPlanLabels(labels);
+    };
+    updateLabels();
+    const id = window.setInterval(updateLabels, 250);
+    return () => window.clearInterval(id);
+  }, [store.viewMode, store.entities, store.units]);
 
   // Configure OrbitControls mouse buttons & cursor per active tool
   useEffect(() => {
@@ -872,6 +946,7 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       else if (k === "q") st.setTool("rotate");
       else if (k === "s") st.setTool("scale");
       else if (k === "t") st.setTool("tape");
+      else if (k === "w") st.setTool("wall");
       else if (k === "o") st.setTool("orbit");
       else if (k === "h") st.setTool("pan");
       else if (k === "z") st.setTool("zoom");
@@ -1024,6 +1099,30 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       return;
     }
 
+    if (st.activeTool === "wall" && anchor) {
+      const snapped = snapWallEndpoint(anchor, snap.point);
+      const len = Math.max(0.1, anchor.distanceTo(snapped));
+      const previewWall = buildWallEntity({
+        a: anchor,
+        b: snapped,
+        thickness: st.wallThickness,
+        height: st.viewMode === "2d" ? 0.25 : st.wallHeight,
+        elevationY: st.activeFloor * 3.0,
+        floorLevel: st.activeFloor,
+        materialId: "mat-navy",
+        color: "#0ea5e9",
+      });
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(previewWall.width, previewWall.height, previewWall.depth),
+        new THREE.MeshBasicMaterial({ color: "#38bdf8", transparent: true, opacity: 0.45 })
+      );
+      mesh.position.set(...previewWall.position);
+      mesh.rotation.set(...previewWall.rotation);
+      prev.add(mesh);
+      st.setInferenceInfo("Wall (45°/90° Snap)", formatLength(len, st.units), "Wall Length");
+      return;
+    }
+
     if ((st.activeTool === "tape" || st.activeTool === "dimension" || st.activeTool === "arc") && anchor) {
       const pts = [anchor, snap.point];
       prev.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: "#7c3aed" })));
@@ -1046,6 +1145,19 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
 
     const snap = computeRaySnap(e.clientX, e.clientY);
     const rect = mountRef.current?.getBoundingClientRect();
+
+    // Click-to-place item selected from Catalog
+    if (st.pendingPlaceAssetId && snap) {
+      const asset = WAREHOUSE_ASSETS.find((a) => a.id === st.pendingPlaceAssetId);
+      if (asset) {
+        const placed = instantiateWarehouseAsset(asset, [snap.point.x, snap.point.y, snap.point.z]);
+        placed.floorLevel = st.activeFloor;
+        st.addEntity(placed, true);
+        st.setPendingPlaceAssetId(null);
+        st.setStatusMessage(`Placed "${asset.name}" — Use Move (M) or Rotate (Q) to adjust`);
+        return;
+      }
+    }
 
     if (st.activeTool === "select") {
       if (snap?.hitEntityId) {
@@ -1179,21 +1291,15 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       const targetId = snap?.hitEntityId || st.selectedIds[0];
       const target = st.entities.find((item) => item.id === targetId);
       if (target) {
-        const inset = Math.min(0.35, Math.min(target.width, target.depth) * 0.2);
-        const frameWall: CadEntity = {
-          ...JSON.parse(JSON.stringify(target)),
-          id: `ent-off-${Date.now().toString(36)}`,
-          name: `${target.name} Inset Frame`,
-          width: Math.max(0.2, target.width - inset * 2),
-          depth: Math.max(0.2, target.depth - inset * 2),
-          height: target.height + 0.08,
-          position: [target.position[0], target.position[1] + 0.04, target.position[2]],
-          color: "#cbd5e1",
-          materialId: "mat-white",
-        };
-        st.addEntity(frameWall, true);
+        const inset = Math.min(st.wallThickness, Math.min(target.width, target.depth) * 0.25);
+        const walls = buildHollowOffsetWalls(target, inset, 0.14);
+        st.addEntities(walls, true);
         st.setLastCommandMeta({ type: "offset", entityId: target.id });
-        st.setInferenceInfo("Offset applied — type exact offset in Measurements (e.g. 0.25m)", formatLength(inset, st.units), "Offset");
+        st.setInferenceInfo(
+          "Hollow Offset Walls created — Push/Pull (P) any wall up!",
+          formatLength(inset, st.units),
+          "Wall Thickness"
+        );
       }
       return;
     }
@@ -1312,7 +1418,47 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
       return;
     }
 
+    if ((st.activeTool === "door" || st.activeTool === "window") && snap?.hitEntityId) {
+      const wall = st.entities.find((item) => item.id === snap.hitEntityId);
+      if (wall && wall.primitive === "box") {
+        const { cutter, insert } = buildOpeningInsertEntity({
+          kind: st.activeTool,
+          wall,
+          hitPoint: snap.point,
+          floorElevation: (wall.floorLevel ?? st.activeFloor) * 3.0,
+        });
+        st.cutWallOpening(wall.id, cutter, insert);
+      } else {
+        st.setStatusMessage("Click directly on a wall to punch and insert a Door/Window");
+      }
+      return;
+    }
+
     if (!snap) return;
+
+    if (st.activeTool === "wall") {
+      if (!clickAnchorRef.current) {
+        clickAnchorRef.current = snap.point.clone();
+      } else {
+        const a = clickAnchorRef.current;
+        const b = snapWallEndpoint(a, snap.point);
+        if (a.distanceTo(b) > 0.15) {
+          const wallEnt = buildWallEntity({
+            a,
+            b,
+            thickness: st.wallThickness,
+            height: st.viewMode === "2d" ? 0.25 : st.wallHeight,
+            elevationY: st.activeFloor * 3.0,
+            floorLevel: st.activeFloor,
+            materialId: "mat-white",
+            color: "#f8fafc",
+          });
+          st.addEntity(wallEnt, true);
+          clickAnchorRef.current = b.clone(); // Continuous wall chaining!
+        }
+      }
+      return;
+    }
 
     if (st.activeTool === "freehand") {
       isDrawingFreehandRef.current = true;
@@ -1360,6 +1506,17 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
         }
       }
       if (chain.length >= 1) {
+        const prevPt = chain[chain.length - 1];
+        // Check if this line crosses an existing box/slab face to split it cleanly!
+        if (snap.hitEntityId) {
+          const hitTarget = st.entities.find((item) => item.id === snap.hitEntityId);
+          if (hitTarget && st.splitEntityByLine(hitTarget.id, prevPt, pt)) {
+            lineChainRef.current = [];
+            clickAnchorRef.current = null;
+            previewGroupRef.current?.clear();
+            return;
+          }
+        }
         const edgeEnt: CadEntity = {
           id: `ent-edge-${Date.now().toString(36)}`,
           name: "Edge Segment",
@@ -1740,6 +1897,29 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
     }
 
     if (pushPullDragRef.current) {
+      const d = pushPullDragRef.current;
+      const pushed = st.entities.find((item) => item.id === d.entityId);
+      // Auto-Cutout Push/Pull: if a Wall Face Rectangle was pushed inward, punch a real CSG hole!
+      if (pushed && pushed.name === "Wall Face Rectangle" && st.lastPushPullDelta < -0.08) {
+        const parentWall = st.entities.find(
+          (w) =>
+            w.id !== pushed.id &&
+            w.primitive === "box" &&
+            w.kind === "solid" &&
+            Math.abs(w.position[0] - pushed.position[0]) < w.width / 2 + 0.5 &&
+            Math.abs(w.position[2] - pushed.position[2]) < w.depth / 2 + 0.5
+        );
+        if (parentWall) {
+          const cutter: CadEntity = {
+            ...JSON.parse(JSON.stringify(pushed)),
+            width: pushed.width + (d.axis === "+x" || d.axis === "-x" ? 0.5 : 0),
+            depth: pushed.depth + (d.axis === "+z" || d.axis === "-z" ? 0.5 : 0),
+          };
+          if (st.cutWallOpening(parentWall.id, cutter)) {
+            st.deleteEntities([pushed.id]);
+          }
+        }
+      }
       pushPullDragRef.current = null;
       return;
     }
@@ -1863,6 +2043,97 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
         />
       )}
 
+      {/* 2D Floor Plan Architectural Rulers (Top & Left Edge) */}
+      {store.viewMode === "2d" && (
+        <>
+          <div className="pointer-events-none absolute top-0 left-6 right-0 h-5 bg-slate-900/90 border-b border-slate-700 z-10 flex items-center justify-between px-4 font-mono text-[9px] text-slate-400">
+            {[-6, -4, -2, 0, 2, 4, 6].map((m) => (
+              <span key={m} className="flex flex-col items-center">
+                <span>{m}m</span>
+              </span>
+            ))}
+          </div>
+          <div className="pointer-events-none absolute top-5 left-0 bottom-0 w-6 bg-slate-900/90 border-r border-slate-700 z-10 flex flex-col items-center justify-between py-4 font-mono text-[9px] text-slate-400">
+            {[-4, -2, 0, 2, 4].map((m) => (
+              <span key={m}>{m}m</span>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Blank Canvas Quick-Start Card */}
+      {store.entities.length === 0 && !dismissedWelcome && (
+        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 w-[440px] max-w-[92%] rounded-2xl bg-[#0f172a]/95 backdrop-blur border border-slate-700 shadow-2xl p-4 text-slate-100">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="text-xs font-extrabold text-sky-400 uppercase tracking-wider">Clean Blank Canvas</div>
+              <h3 className="text-sm font-bold text-white mt-0.5">How would you like to start drawing?</h3>
+            </div>
+            <button
+              onClick={() => setDismissedWelcome(true)}
+              className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-slate-800"
+            >
+              ✕
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 mt-3 text-[11px]">
+            <button
+              onClick={() => {
+                store.setViewMode("2d");
+                store.setTool("wall");
+                setDismissedWelcome(true);
+              }}
+              className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 hover:bg-emerald-500/25 text-left"
+            >
+              <div className="font-bold text-emerald-300">2D Floor Plan</div>
+              <div className="text-[10px] text-slate-300 mt-0.5">Draw walls with live ruler</div>
+            </button>
+            <button
+              onClick={() => {
+                store.setShowHelpModal(true);
+                setDismissedWelcome(true);
+              }}
+              className="p-2.5 rounded-xl bg-sky-500/15 border border-sky-500/40 hover:bg-sky-500/25 text-left"
+            >
+              <div className="font-bold text-sky-300">House Guide</div>
+              <div className="text-[10px] text-slate-300 mt-0.5">Step-by-step tutorial</div>
+            </button>
+            <button
+              onClick={() => {
+                store.setViewMode("3d");
+                store.setTool("rect");
+                setDismissedWelcome(true);
+              }}
+              className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/40 hover:bg-purple-500/25 text-left"
+            >
+              <div className="font-bold text-purple-300">3D Sketch</div>
+              <div className="text-[10px] text-slate-300 mt-0.5">Rectangle + Push/Pull</div>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 2D Floor Plan Auto-Dimension & Room Area Overlay */}
+      {store.viewMode === "2d" && planLabels.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+          {planLabels.map((lbl) => (
+            <div
+              key={lbl.id}
+              className={`absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold shadow-sm ${
+                lbl.kind === "wall"
+                  ? "bg-slate-900/90 text-sky-300 border border-sky-500/40"
+                  : lbl.kind === "door"
+                    ? "bg-amber-500/90 text-slate-950"
+                    : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 backdrop-blur-sm"
+              }`}
+              style={{ left: lbl.x, top: lbl.y }}
+            >
+              {lbl.text}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Axis Lock Indicator Pill */}
       {store.axisLock !== "none" && (
         <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-white/95 border border-slate-300 shadow text-xs font-bold flex items-center gap-2 text-slate-800">
@@ -1911,6 +2182,22 @@ export function CadViewport({ onApiReady }: CadViewportProps) {
               >
                 Explode
               </button>
+              <div className="my-1 border-t border-slate-800" />
+              <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">Divide Room / Space</div>
+              <div className="px-2 pb-1 grid grid-cols-4 gap-1">
+                {[2, 3, 4, 5].map((n) => (
+                  <button
+                    key={n}
+                    onClick={() => {
+                      if (contextMenu.entityId) store.divideEntityIntoBays(contextMenu.entityId, n, "x");
+                      setContextMenu(null);
+                    }}
+                    className="py-1 rounded bg-slate-800 hover:bg-sky-500 text-sky-300 hover:text-white font-bold text-[10px]"
+                  >
+                    ÷{n}
+                  </button>
+                ))}
+              </div>
               <div className="my-1 border-t border-slate-800" />
               <button
                 onClick={() => { store.duplicateSelected(); setContextMenu(null); }}

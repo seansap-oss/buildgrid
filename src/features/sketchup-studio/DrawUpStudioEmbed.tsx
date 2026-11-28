@@ -9,6 +9,7 @@ import { RightInspectorDock } from "./components/workspace/RightInspectorDock";
 import { BottomStatusBar } from "./components/workspace/BottomStatusBar";
 import { AiRenderModal } from "./components/workspace/AiRenderModal";
 import { LayoutSheetModal } from "./components/workspace/LayoutSheetModal";
+import { HelpGuideModal } from "./components/workspace/HelpGuideModal";
 import { DrawUpPortal } from "./components/portal/DrawUpPortal";
 
 export interface DrawUpStudioEmbedProps {
@@ -51,6 +52,7 @@ export function DrawUpStudioEmbed({
           <BottomStatusBar />
           <AiRenderModal />
           <LayoutSheetModal viewportApiRef={viewportApiRef} />
+          <HelpGuideModal />
         </>
       )}
     </div>

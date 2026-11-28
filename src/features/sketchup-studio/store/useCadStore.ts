@@ -3,6 +3,8 @@
 import { create } from "zustand";
 import { buildStarterTemplateEntities } from "../data/starterTemplates";
 import { computeDirectionalPushPull, type FaceAxis } from "../engine/FaceOperations";
+import { computeSplitEntities } from "../engine/FloorPlanTools";
+import { performCsgOperation } from "../engine/GeometryBuilder";
 
 export type CadTool =
   | "select"
@@ -29,7 +31,10 @@ export type CadTool =
   | "pan"
   | "zoom"
   | "walk"
-  | "section";
+  | "section"
+  | "wall"
+  | "door"
+  | "window";
 
 export type UnitSystem = "m" | "mm" | "cm" | "arch";
 
@@ -107,6 +112,8 @@ export interface CadEntity {
   hideEdges?: boolean;
   groupId?: string;
   componentDefId?: string;
+  floorLevel?: number;
+  wallSubtype?: "wall" | "door" | "window";
 }
 
 export interface SavedSceneView {
@@ -265,6 +272,17 @@ export interface CadStoreState {
   polygonSides: number;
   viewStyle: ViewStyle;
   viewportTheme: ViewportTheme;
+  viewMode: "3d" | "2d";
+  activeFloor: number;
+  wallThickness: number;
+  wallHeight: number;
+  blueprintUnderlay: {
+    url: string;
+    width: number;
+    depth: number;
+    opacity: number;
+    visible: boolean;
+  } | null;
   edgeThickness: number;
   parallelProjection: boolean;
   showGrid: boolean;
@@ -315,6 +333,8 @@ export interface CadStoreState {
   // UI & Modals
   showAiModal: boolean;
   showLayoutModal: boolean;
+  showHelpModal: boolean;
+  pendingPlaceAssetId: string | null;
   statusMessage: string;
   pendingSnapshotSeq: number;
   latestScreenshotUrl: string | null;
@@ -328,6 +348,13 @@ export interface CadStoreState {
   setPolygonSides: (sides: number) => void;
   setViewStyle: (style: ViewStyle) => void;
   setViewportTheme: (theme: ViewportTheme) => void;
+  setViewMode: (mode: "3d" | "2d") => void;
+  setActiveFloor: (floor: number) => void;
+  setWallThickness: (t: number) => void;
+  setWallHeight: (h: number) => void;
+  setBlueprintUnderlay: (u: CadStoreState["blueprintUnderlay"]) => void;
+  cutWallOpening: (wallId: string, cutter: CadEntity, insert?: CadEntity) => boolean;
+  splitEntityByLine: (entityId: string, p1: [number, number, number], p2: [number, number, number]) => boolean;
   setEdgeThickness: (px: number) => void;
   setParallelProjection: (p: boolean) => void;
   toggleGrid: () => void;
@@ -374,6 +401,9 @@ export interface CadStoreState {
   unhideAll: () => void;
   snapSelectedToGround: () => void;
   duplicateSelected: () => void;
+  divideEntityIntoBays: (entityId: string, count: number, axis?: "x" | "z") => void;
+  setPendingPlaceAssetId: (id: string | null) => void;
+  setShowHelpModal: (v: boolean) => void;
 
   setInferenceInfo: (label: string, vcbValue?: string, vcbPrompt?: string) => void;
   setLastPushPullDelta: (delta: number) => void;
@@ -449,11 +479,16 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   polygonSides: 6,
   viewStyle: "shaded-textures",
   viewportTheme: "sky",
+  viewMode: "3d",
+  activeFloor: 0,
+  wallThickness: 0.2,
+  wallHeight: 2.8,
+  blueprintUnderlay: null,
   edgeThickness: 1,
   parallelProjection: false,
   showGrid: true,
   showAxes: true,
-  showScaleFigure: true,
+  showScaleFigure: false,
   showSectionPlane: false,
   sectionHeight: 1.6,
   pendingStandardView: null,
@@ -470,10 +505,10 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   customOpacity: 1,
   tags: DEFAULT_TAGS,
 
-  entities: createStarterScene(),
+  entities: [],
   selectedIds: [],
   hoveredEntityId: null,
-  activeInferenceLabel: "Ready — Click any tool or press Space/L/R/C/P/M/B",
+  activeInferenceLabel: "Blank Canvas Ready — Pick Wall (W), Rectangle (R), or click Help & Guide",
   vcbPrompt: "Measurements",
   vcbValue: "",
   lastPushPullDelta: 1.0,
@@ -489,7 +524,9 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
 
   showAiModal: false,
   showLayoutModal: false,
-  statusMessage: "DrawUp 3D Workspace Ready",
+  showHelpModal: false,
+  pendingPlaceAssetId: null,
+  statusMessage: "Blank Canvas Ready — Draw Walls (W) or open Help & Guide",
   pendingSnapshotSeq: 0,
   latestScreenshotUrl: null,
 
@@ -506,6 +543,57 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   setPolygonSides: (polygonSides) => set({ polygonSides: Math.max(3, Math.min(24, polygonSides)) }),
   setViewStyle: (viewStyle) => set({ viewStyle }),
   setViewportTheme: (viewportTheme) => set({ viewportTheme }),
+  setViewMode: (viewMode) =>
+    set({
+      viewMode,
+      parallelProjection: viewMode === "2d",
+      pendingStandardView: {
+        view: viewMode === "2d" ? "top" : "iso",
+        seq: (get().pendingStandardView?.seq ?? 0) + 1,
+      },
+      statusMessage: viewMode === "2d" ? "2D Floor Plan Mode (Auto-Dimensions + Room Areas)" : "3D Modeling Mode",
+    }),
+  setActiveFloor: (activeFloor) =>
+    set({
+      activeFloor,
+      statusMessage: `Active Level: ${activeFloor === 0 ? "Ground Floor (0.0m)" : activeFloor === 1 ? "Level 2 (+3.0m)" : "Roof (+6.0m)"}`,
+    }),
+  setWallThickness: (wallThickness) => set({ wallThickness: Math.max(0.08, Math.min(0.8, wallThickness)) }),
+  setWallHeight: (wallHeight) => set({ wallHeight: Math.max(0.5, Math.min(8, wallHeight)) }),
+  setBlueprintUnderlay: (blueprintUnderlay) => set({ blueprintUnderlay }),
+  cutWallOpening: (wallId, cutter, insert) => {
+    const s = get();
+    const wall = s.entities.find((e) => e.id === wallId);
+    if (!wall) return false;
+    const cutResult = performCsgOperation(wall, cutter, "subtract", s.materials);
+    if (!cutResult) return false;
+    s.pushUndo();
+    cutResult.name = wall.name;
+    cutResult.wallSubtype = "wall";
+    cutResult.floorLevel = wall.floorLevel ?? 0;
+    const nextEntities = s.entities.map((e) => (e.id === wallId ? cutResult : e));
+    if (insert) nextEntities.push(insert);
+    set({
+      entities: nextEntities,
+      selectedIds: [insert ? insert.id : cutResult.id],
+      statusMessage: insert ? `Inserted ${insert.name} with live CSG wall cutout` : "Punched hollow cutout through wall",
+    });
+    return true;
+  },
+  splitEntityByLine: (entityId, p1, p2) => {
+    const s = get();
+    const target = s.entities.find((e) => e.id === entityId);
+    if (!target) return false;
+    const split = computeSplitEntities(target, p1, p2);
+    if (!split) return false;
+    s.pushUndo();
+    set({
+      entities: [...s.entities.filter((e) => e.id !== entityId), split[0], split[1]],
+      selectedIds: [split[0].id],
+      statusMessage: `Split "${target.name}" into 2 independent faces for Push/Pull`,
+    });
+    return true;
+  },
   setEdgeThickness: (edgeThickness) => set({ edgeThickness }),
   setParallelProjection: (parallelProjection) => set({ parallelProjection }),
   toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
@@ -996,6 +1084,79 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
 
   setShowAiModal: (showAiModal) => set({ showAiModal }),
   setShowLayoutModal: (showLayoutModal) => set({ showLayoutModal }),
+  setShowHelpModal: (showHelpModal) => set({ showHelpModal }),
+  setPendingPlaceAssetId: (pendingPlaceAssetId) => set({ pendingPlaceAssetId }),
+  divideEntityIntoBays: (entityId, count, axis = "x") => {
+    const s = get();
+    const target = s.entities.find((e) => e.id === entityId);
+    const n = Math.max(2, Math.min(12, Math.round(count)));
+    if (!target || target.primitive !== "box") return;
+    s.pushUndo();
+    const wallH = s.viewMode === "2d" ? 0.25 : s.wallHeight;
+    const wallT = Math.min(0.16, s.wallThickness);
+    const baseY = target.position[1] + (target.height * target.scale[1]) / 2;
+    const w = target.width * target.scale[0];
+    const d = target.depth * target.scale[2];
+    const cx = target.position[0];
+    const cz = target.position[2];
+    const stamp = Date.now().toString(36);
+    const dividers: CadEntity[] = [];
+
+    for (let i = 1; i < n; i++) {
+      const frac = i / n - 0.5;
+      if (axis === "x") {
+        dividers.push({
+          id: `ent-div-${stamp}-${i}`,
+          name: `Room Divider ${i}/${n}`,
+          kind: "solid",
+          primitive: "box",
+          position: [cx + frac * w, baseY + wallH / 2, cz],
+          rotation: [...target.rotation],
+          scale: [1, 1, 1],
+          width: wallT,
+          height: wallH,
+          depth: d,
+          materialId: "mat-white",
+          color: "#f8fafc",
+          opacity: 1,
+          castShadow: true,
+          receiveShadow: true,
+          tagId: "tag-arch",
+          floorLevel: target.floorLevel ?? s.activeFloor,
+          wallSubtype: "wall",
+          visible: true,
+        });
+      } else {
+        dividers.push({
+          id: `ent-div-${stamp}-${i}`,
+          name: `Room Divider ${i}/${n}`,
+          kind: "solid",
+          primitive: "box",
+          position: [cx, baseY + wallH / 2, cz + frac * d],
+          rotation: [...target.rotation],
+          scale: [1, 1, 1],
+          width: w,
+          height: wallH,
+          depth: wallT,
+          materialId: "mat-white",
+          color: "#f8fafc",
+          opacity: 1,
+          castShadow: true,
+          receiveShadow: true,
+          tagId: "tag-arch",
+          floorLevel: target.floorLevel ?? s.activeFloor,
+          wallSubtype: "wall",
+          visible: true,
+        });
+      }
+    }
+
+    set({
+      entities: [...s.entities, ...dividers],
+      selectedIds: dividers.map((x) => x.id),
+      statusMessage: `Divided "${target.name}" into ${n} equal rooms/bays`,
+    });
+  },
   setStatusMessage: (statusMessage) => set({ statusMessage }),
   requestScreenshot: () => set((s) => ({ pendingSnapshotSeq: s.pendingSnapshotSeq + 1 })),
   setLatestScreenshotUrl: (latestScreenshotUrl) => set({ latestScreenshotUrl }),
@@ -1003,11 +1164,12 @@ export const useCadStore = create<CadStoreState>((set, get) => ({
   resetNewProject: () =>
     set({
       projectName: "Untitled_DrawUp_Model",
-      entities: createStarterScene(),
+      entities: [],
       selectedIds: [],
       undoStack: [],
       redoStack: [],
-      statusMessage: "Started new DrawUp workspace",
+      blueprintUnderlay: null,
+      statusMessage: "Started clean blank canvas",
     }),
 
   loadStarterTemplate: (templateId) => {

@@ -32,7 +32,7 @@ interface RightInspectorDockProps {
 export function RightInspectorDock({ viewportApiRef }: RightInspectorDockProps) {
   const store = useCadStore();
   const [collapsed, setCollapsed] = useState(false);
-  const [activeTab, setActiveTab] = useState<DockSection>("entity");
+  const [activeTab, setActiveTab] = useState<DockSection>("warehouse");
   const [newTagName, setNewTagName] = useState("");
   const [whSearch, setWhSearch] = useState("");
   const [whCat, setWhCat] = useState<string>("All");
@@ -101,12 +101,12 @@ export function RightInspectorDock({ viewportApiRef }: RightInspectorDockProps) 
         <div className="flex flex-wrap gap-1">
           {(
             [
-              { id: "entity", label: "Entity", icon: <Info className="w-3 h-3" /> },
+              { id: "warehouse", label: "Catalog", icon: <Warehouse className="w-3 h-3" /> },
               { id: "materials", label: "Materials", icon: <Palette className="w-3 h-3" /> },
+              { id: "entity", label: "Entity", icon: <Info className="w-3 h-3" /> },
               { id: "tags", label: "Tags", icon: <Layers className="w-3 h-3" /> },
               { id: "shadows", label: "Shadows", icon: <Sun className="w-3 h-3" /> },
               { id: "styles", label: "Styles", icon: <Sparkles className="w-3 h-3" /> },
-              { id: "warehouse", label: "Warehouse", icon: <Warehouse className="w-3 h-3" /> },
               { id: "outliner", label: "Outliner", icon: <FolderTree className="w-3 h-3" /> },
               { id: "scenes", label: "Scenes", icon: <Camera className="w-3 h-3" /> },
             ] as const
@@ -220,6 +220,24 @@ export function RightInspectorDock({ viewportApiRef }: RightInspectorDockProps) 
                     ))}
                   </select>
                 </div>
+
+                {primarySelected.primitive === "box" && (
+                  <div className="p-2.5 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
+                    <div className="text-[10px] font-bold uppercase text-sky-800">Divide Room / Space Into Equal Bays</div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[2, 3, 4, 5].map((n) => (
+                        <button
+                          key={n}
+                          onClick={() => store.divideEntityIntoBays(primarySelected.id, n, "x")}
+                          className="py-1 rounded-lg bg-white border border-sky-300 hover:bg-sky-600 hover:text-white font-bold text-sky-800 transition"
+                          title={`Divide "${primarySelected.name}" into ${n} equal rooms`}
+                        >
+                          ÷ {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between pt-1">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -547,17 +565,22 @@ export function RightInspectorDock({ viewportApiRef }: RightInspectorDockProps) 
                       {asset.category} • {asset.dimensionsLabel}
                     </div>
                   </div>
-                  <button
-                    onClick={() => {
-                      const offset = (store.entities.length % 5) * 1.4 - 2.4;
-                      const placed = instantiateWarehouseAsset(asset, [offset, 0.2, 2.2]);
-                      store.addEntity(placed, true);
-                      store.setStatusMessage(`Inserted "${asset.name}" from 3D Warehouse`);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-[#0063A3] hover:bg-[#004f82] text-white font-bold shrink-0"
-                  >
-                    Insert
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => {
+                        store.setPendingPlaceAssetId(asset.id);
+                        store.setStatusMessage(`Click anywhere on floor/wall to place "${asset.name}"`);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition ${
+                        store.pendingPlaceAssetId === asset.id
+                          ? "bg-emerald-600 text-white"
+                          : "bg-[#0063A3] hover:bg-[#004f82] text-white"
+                      }`}
+                      title="Click then click anywhere in your room to place"
+                    >
+                      {store.pendingPlaceAssetId === asset.id ? "Click Floor..." : "Place"}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

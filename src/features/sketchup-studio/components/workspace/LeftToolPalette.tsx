@@ -3,8 +3,10 @@
 import React, { useState } from "react";
 import {
   ArrowUpFromLine,
+  BrickWall,
   Circle,
   Compass,
+  DoorOpen,
   Eraser,
   Footprints,
   Hand,
@@ -13,6 +15,7 @@ import {
   MousePointer2,
   Move,
   PaintBucket,
+  PanelTop,
   Pencil,
   RotateCw,
   Ruler,
@@ -58,6 +61,17 @@ const TOOL_GROUPS: ToolDef[] = [
       { id: "rotated-rect", label: "Rotated Rectangle", icon: <Square className="w-3.5 h-3.5 rotate-12" /> },
       { id: "circle", label: "Circle", shortcut: "C", icon: <Circle className="w-3.5 h-3.5" /> },
       { id: "polygon", label: "Polygon (Sides)", icon: <Hexagon className="w-3.5 h-3.5" /> },
+    ],
+  },
+  {
+    id: "wall",
+    label: "Floor Plan (Wall / Door / Window)",
+    shortcut: "W",
+    icon: <BrickWall className="w-4 h-4" />,
+    subTools: [
+      { id: "wall", label: "Smart Wall (45°/90° Snap)", shortcut: "W", icon: <BrickWall className="w-3.5 h-3.5" /> },
+      { id: "door", label: "Door (Auto-Cutout)", icon: <DoorOpen className="w-3.5 h-3.5" /> },
+      { id: "window", label: "Window (Auto-Cutout)", icon: <PanelTop className="w-3.5 h-3.5" /> },
     ],
   },
   {

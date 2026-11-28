@@ -30,6 +30,9 @@ const TOOL_TIPS: Record<CadTool, string> = {
   zoom: "Left-drag vertically (or Scroll wheel anytime) to zoom camera.",
   walk: "First-person architectural walkthrough: WASD / Arrow keys to move, Middle-mouse to look.",
   section: "Horizontal Section Cut Plane: adjust cut height in Styles/Inspector.",
+  wall: "Click start & end points to chain walls with 45°/90° snap (Esc to finish chain).",
+  door: "Click directly on any wall to punch a real CSG opening and insert an architectural door.",
+  window: "Click directly on any wall to punch a real CSG opening and insert a picture window.",
 };
 
 export function BottomStatusBar() {
