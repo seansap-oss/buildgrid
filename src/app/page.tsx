@@ -187,6 +187,12 @@ export default function HomePage() {
                 DrawUp 3D <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
+                href="/slack"
+                className="px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold inline-flex items-center gap-2"
+              >
+                Slack Hub <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
                 href="/drawup"
                 className="px-5 py-2.5 rounded-xl bg-[#0063A3] hover:bg-[#004f82] text-white text-sm font-semibold inline-flex items-center gap-2 shadow"
               >
